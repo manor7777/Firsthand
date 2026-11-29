@@ -4,12 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -128,10 +122,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                 else -> HomeScreen(hz, home.breaking, home.mostRead, forYou, bbcOn, tab == Tab.Breaking, refreshing, vm::refresh, open) { settingsOpen = true }
             }
         }
-        // The fade behind the bar: just taller than the bar. While the keyboard is up the bar rides above it, and so does the fade.
-        val imeUp = searching && WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
-        EdgeScrim(hz, atTop = false, Modifier.align(Alignment.BottomCenter).then(
-            if (imeUp) Modifier.imePadding().height(120.dp) else Modifier.height(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 120.dp)))
+        // No blur band behind the bar: only the rounded dock itself is frosted, so stories show through around it.
         GlassDock(
             hz, bar, tab, searching, query,
             onTab = { picked = it }, onSearch = { searching = true }, onReorder = { l -> vm.setBarOrder(l.map { it.id }) },
