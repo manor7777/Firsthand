@@ -72,6 +72,14 @@ fun SettingsScreen(
                 ) {
                     when (intArrayOf(4, 0, 1, 2, 3)[tab]) { // the pill order differs from the order the sections are written in below
                         0 -> {
+                    Heading("Everywhere")
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Search the whole web's news", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                            Text("Adds an Everywhere option to Search, lets you follow a keyword across all publishers in My News (so it shows in For you), and puts a From everywhere selection on the home page. Uses the Google News and Bing News feeds in your language, spaced out and cached so they don't block you. Hide publishers or topics in Blocking.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(sources.everywhereOn, sources.setEverywhere)
+                    }
                     Heading("News sources")
                     Text("Add publishers that offer RSS feeds: local papers, national titles, world news. Their sections appear in My News under the publisher's name, and their writers can be followed or blocked like BBC ones.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (!sources.bbcOn && sources.added.isEmpty()) Text("No sources added. Pick one below.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -141,6 +149,21 @@ fun SettingsScreen(
                                 Text(n, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                                 OutlinedButton({ blocked.unblock(n) }) { Text("Unblock") }
                             }
+                        }
+                    }
+                    Heading("Blocked publishers")
+                    Text("Hide every story from a publisher, whether it comes from Everywhere search or a source you added. Use its name (Sky News) or website (skynews.com).", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    var publisher by remember { mutableStateOf("") }
+                    var publisherMsg by remember { mutableStateOf<String?>(null) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(publisher, { publisher = it.take(80); publisherMsg = null }, Modifier.weight(1f), singleLine = true, label = { Text("Publisher, e.g. Sky News") })
+                        Button({ val m = blocked.addPublisher(publisher); if (m == null) publisher = "" else publisherMsg = m }, enabled = publisher.isNotBlank()) { Text("Block") }
+                    }
+                    publisherMsg?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    blocked.publishers.forEach { n ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(n, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                            OutlinedButton({ blocked.removePublisher(n) }) { Text("Unblock") }
                         }
                     }
                     Heading("Blocked keywords")
@@ -259,6 +282,8 @@ class BlockedUi(
     val names: List<String>, val unblock: (String) -> Unit,
     /** Stored keyword rules ("subject|Justin Bieber"); [addTerm] returns an error message or null; [removeTerm] takes a stored line. */
     val terms: List<String>, val addTerm: (String, BlockScope) -> String?, val removeTerm: (String) -> Unit,
+    /** Blocked publishers (names or websites); [addPublisher] returns an error message or null. */
+    val publishers: List<String> = emptyList(), val addPublisher: (String) -> String? = { null }, val removePublisher: (String) -> Unit = {},
 )
 
 class SourcesUi(
@@ -266,6 +291,7 @@ class SourcesUi(
     val addCustom: (String, String, (String) -> Unit) -> Unit, val remove: (Source) -> Unit,
     val bbcOn: Boolean, val setBbc: (Boolean) -> Unit,
     val readAny: Boolean = true, val setReadAny: (Boolean) -> Unit = {},
+    val everywhereOn: Boolean = false, val setEverywhere: (Boolean) -> Unit = {},
 ) {
     val removeBbc: () -> Unit get() = { setBbc(false) }
 }

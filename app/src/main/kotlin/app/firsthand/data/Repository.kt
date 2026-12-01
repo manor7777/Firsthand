@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import app.firsthand.platform.WebFetch
 
@@ -17,6 +18,7 @@ class Repository(ctx: Context) {
     companion object {
         /** Bylines of articles read this session (url -> story, writers), so author pages include them instantly. */
         private val read = java.util.concurrent.ConcurrentHashMap<String, Pair<Story, List<Author>>>()
+        private val resolvedLinks = java.util.concurrent.ConcurrentHashMap<String, String>()
     }
 
     private val client = OkHttpClient()
@@ -26,8 +28,14 @@ class Repository(ctx: Context) {
     /** What a mainstream mobile browser sends (with our name on the end). Some publishers refuse unknown agents. */
     private val browserUa = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 Firsthand/personal"
 
-    private suspend fun get(url: String, agent: String = ua, referer: String? = null): String = withContext(Dispatchers.IO) {
+    /** Spaces requests per host and backs off when a host says "slow down" (the app talks to publishers straight from the phone). */
+    private val limiter = RateLimiter(Everywhere::policy)
+    private val everywhereCache = TtlCache<List<Story>>(5 * 60_000)
+
+    /** [ttlMs] > 0 serves a copy fetched that recently from disk without asking again (used for searches). */
+    private suspend fun get(url: String, agent: String = ua, referer: String? = null, ttlMs: Long = 0): String = withContext(Dispatchers.IO) {
         val f = File(dir, url.hashCode().toString())
+        if (ttlMs > 0 && f.exists() && System.currentTimeMillis() - f.lastModified() < ttlMs) return@withContext f.readText()
         try {
             fetch(url, agent, referer).also { f.writeText(it) }
         } catch (e: Exception) {
@@ -35,16 +43,20 @@ class Repository(ctx: Context) {
         }
     }
 
-    /** One request. A site that answers 401/403/406 to our own agent is asked again as a browser would (feeds included). */
-    private fun fetch(url: String, agent: String, referer: String? = null): String {
+    /** One request, through the limiter. A site that answers 401/403/406 to our own agent is asked again as a browser would (feeds included). */
+    private suspend fun fetch(url: String, agent: String, referer: String? = null): String {
+        val host = url.toHttpUrlOrNull()?.host.orEmpty()
+        limiter.acquire(host)
         val req = Request.Builder().url(url).header("User-Agent", agent).apply { referer?.let { header("Referer", it) } }.build()
-        return client.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) {
-                if (r.code in setOf(401, 403, 406) && agent == ua) return@use fetch(url, browserUa, referer)
-                error("HTTP ${r.code}")
-            }
-            r.body!!.string()
+        val (code, body, retryAfter) = client.newCall(req).execute().use { r ->
+            Triple(r.code, if (r.isSuccessful) r.body!!.string() else null, r.header("Retry-After")?.trim()?.toLongOrNull())
         }
+        limiter.report(host, code, retryAfter)
+        if (body == null) {
+            if (code in setOf(401, 403, 406) && agent == ua) return fetch(url, browserUa, referer)
+            error("HTTP $code")
+        }
+        return body
     }
 
     suspend fun category(name: String): List<Story> =
@@ -71,6 +83,59 @@ class Repository(ctx: Context) {
             async { runCatching { SearchParser.parse(get("https://www.bbc.co.uk/search?q=$q&d=NEWS_GNL" + if (page > 1) "&page=$page" else "")) }.getOrDefault(emptyList()) }
         }.flatMap { it.await() }.distinctBy { it.url }.sortedByDescending { it.publishedMillis }
     }
+
+    /**
+     * Keyword search across publishers worldwide (Google News and Bing News feeds, in the phone's language), newest first.
+     * Each engine is spaced and backed off by the limiter and results are kept 5 minutes, so searching again costs nothing.
+     * An engine that is cooling down or fails just contributes nothing.
+     */
+    suspend fun everywhere(term: String): List<Story> {
+        val key = term.trim().lowercase()
+        everywhereCache.get(key)?.let { return it }
+        val found = coroutineScope {
+            val bing = async { runCatching { Everywhere.parseBing(get(Everywhere.bingUrl(term), browserUa, ttlMs = 5 * 60_000)) }.getOrDefault(emptyList()) }
+            val google = async { runCatching { Everywhere.parseGoogle(get(Everywhere.googleUrl(term), browserUa, ttlMs = 5 * 60_000)) }.getOrDefault(emptyList()) }
+            Everywhere.merge(bing.await(), google.await())
+        }
+        if (found.isNotEmpty()) everywhereCache.put(key, found)
+        return found.map(::withResolved)
+    }
+
+    /** Top stories across publishers (Google News front page for the phone's region), kept 15 minutes, for the home page. */
+    suspend fun everywhereTop(): List<Story> {
+        everywhereCache.get("\u0000top")?.let { return it.map(::withResolved) }
+        val found = runCatching { Everywhere.parseGoogle(get(Everywhere.googleTopUrl(), browserUa, ttlMs = 15 * 60_000)) }.getOrDefault(emptyList())
+        if (found.isNotEmpty()) everywhereCache.put("\u0000top", found)
+        return found.map(::withResolved)
+    }
+
+    /** Google addresses already resolved this session, so repeat loads show the real article links straight away. */
+    private fun withResolved(s: Story): Story = resolvedLinks[s.url]?.let { s.copy(id = it, url = it) } ?: s
+
+    /**
+     * Finds the publisher's address behind a news.google.com article link whose id is opaque: reads Google's article page for
+     * its signature, then asks its decoder (two spaced requests). Null on any failure; the Google link still works in a browser.
+     */
+    suspend fun resolveGoogleLink(link: String): String? = resolvedLinks[link] ?: runCatching {
+        Everywhere.resolveOffline(link)?.let { return@runCatching it }
+        val id = Everywhere.googleArticleId(link) ?: return@runCatching null
+        val page = get(Everywhere.googleArticlePage(id), browserUa, ttlMs = 60 * 60_000)
+        val sig = Regex("data-n-a-sg=\"([^\"]+)\"").find(page)?.groupValues?.get(1) ?: return@runCatching null
+        val ts = Regex("data-n-a-ts=\"([^\"]+)\"").find(page)?.groupValues?.get(1) ?: return@runCatching null
+        val inner = "[\"garturlreq\",[[\"X\",\"X\",[\"X\",\"X\"],null,null,1,1,\"US:en\",null,1,null,null,null,null,null,0,1],\"X\",\"X\",1,[1,1,1],1,1,null,0,0,null,0],\"$id\",$ts,\"$sig\"]"
+        val payload = "[[[\"Fbv4je\"," + kotlinx.serialization.json.JsonPrimitive(inner) + ",null,\"generic\"]]]"
+        withContext(Dispatchers.IO) {
+            val host = Everywhere.GOOGLE_HOST
+            limiter.acquire(host)
+            val req = Request.Builder().url("https://$host/_/DotsSplashUi/data/batchexecute")
+                .header("User-Agent", browserUa).header("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
+                .post(okhttp3.FormBody.Builder().add("f.req", payload).build()).build()
+            val (code, text) = client.newCall(req).execute().use { r -> r.code to (if (r.isSuccessful) r.body!!.string() else "") }
+            limiter.report(host, code)
+            Regex("garturlres\\\\\",\\\\\"(https?:[^\\\\\"]+)").find(text)?.groupValues?.get(1)
+                ?.replace("\\\\u003d", "=")?.replace("\\\\u0026", "&")?.takeIf { it.startsWith("http") }
+        }
+    }.getOrNull()?.also { resolvedLinks[link] = it }
 
     /**
      * Finds the real BBC topic for a word. BBC has no topic index, so read the "Related topics" tags on the
@@ -127,6 +192,7 @@ class Repository(ctx: Context) {
         Categories.isFeed(f) -> feed(Categories.feedUrl(f), Categories.feedLabel(f))
         Categories.isXAuthor(f) -> emptyList() // built from loaded feed stories in the view model
         Categories.isKeyword(f) -> search(f.removePrefix(Categories.KW))
+        Categories.isEverywhere(f) -> everywhere(Categories.everywhereTerm(f))
         Categories.isAuthor(f) -> authorStories(Categories.authorName(f))
         Categories.isTopic(f) -> runCatching { RssParser.parse(get(Categories.topicFeed(Categories.topicId(f))), Categories.topicName(f)) }.getOrDefault(emptyList())
         else -> category(f)

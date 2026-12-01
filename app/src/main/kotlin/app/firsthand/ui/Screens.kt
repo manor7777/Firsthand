@@ -95,7 +95,10 @@ private fun SectionLabel(t: String) =
 @Composable
 fun HomeScreen(
     hz: HazeState, breaking: List<Story>, mostRead: List<Story>, forYou: List<Story>, bbcOn: Boolean, breakingPage: Boolean,
-    refreshing: Boolean, onRefresh: () -> Unit, onOpen: (List<Story>, Int) -> Unit, onSettings: () -> Unit,
+    refreshing: Boolean, onRefresh: () -> Unit, onOpen: (List<Story>, Int) -> Unit,
+    /** The "From everywhere" selection (empty unless Everywhere is switched on). */
+    everywhere: List<Story> = emptyList(),
+    onSettings: () -> Unit,
 ) {
     val mode = if (bbcOn && breakingPage) 1 else 0 // 1 = Breaking; without BBC there is no Breaking page
     val headerH = 117.dp // title row and the chip row (the same height as My News, so the first section label sits at the same height on every tab)
@@ -115,7 +118,8 @@ fun HomeScreen(
     val breakingShown = if (showBreaking) breaking.take(5) else emptyList()
     val mostShown = if (showMost) mostRead.take(5) else emptyList()
     val forYouShown = if (sel == null) forYou else forYou.filter { topicOf(it) == sel }
-    val flat = if (mode == 1) breakingShown + mostShown else forYouShown
+    val everywhereShown = if (mode == 0 && sel == null) everywhere.filter { e -> forYou.none { it.url == e.url } }.take(6) else emptyList()
+    val flat = if (mode == 1) breakingShown + mostShown else forYouShown + everywhereShown
 
     Box(Modifier.fillMaxSize()) {
         PullToRefreshBox(
@@ -144,6 +148,10 @@ fun HomeScreen(
                         )
                     }
                     itemsIndexed(forYouShown) { i, s -> StoryCard(s, big = i == 0) { onOpen(flat, i) } }
+                    if (everywhereShown.isNotEmpty()) {
+                        item { SectionLabel("From everywhere") }
+                        itemsIndexed(everywhereShown) { i, s -> StoryCard(s, false) { onOpen(flat, forYouShown.size + i) } }
+                    }
                 }
             }
         }
@@ -157,7 +165,7 @@ fun HomeScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MyNewsEditor(hz: HazeState, selected: List<String>, sources: List<Source>, bbcOn: Boolean, onChange: (List<String>) -> Unit, onDone: () -> Unit) {
+fun MyNewsEditor(hz: HazeState, selected: List<String>, sources: List<Source>, bbcOn: Boolean, onChange: (List<String>) -> Unit, everywhereOn: Boolean = false, onDone: () -> Unit) {
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     var q by rememberSaveable { mutableStateOf("") }
     val query = q.trim()
@@ -195,6 +203,12 @@ fun MyNewsEditor(hz: HazeState, selected: List<String>, sources: List<Source>, b
                         if (target in selected) "Unfollow ${Categories.label(target)}"
                         else if (target != kw) "Follow topic ${Categories.label(target)}" else if (bbcOn) "Follow “$query” (live BBC search)" else "Follow “$query” (matches stories already loaded)",
                     )
+                }
+            }
+            if (everywhereOn) item {
+                val ew = Categories.everywhereFollow(query)
+                FilledTonalButton({ toggle(ew); q = "" }, Modifier.fillMaxWidth()) {
+                    Text(if (ew in selected) "Unfollow “$query” everywhere" else "Follow “$query” everywhere (all publishers)")
                 }
             }
             if (matches.isEmpty() && sourceMatches.isEmpty()) item { Text("No matching topics.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -238,6 +252,7 @@ fun MyNewsEditor(hz: HazeState, selected: List<String>, sources: List<Source>, b
 fun SearchScreen(
     hz: HazeState, query: String, pool: List<Story>, hits: Pair<String, List<Story>>,
     onSearch: (String) -> Unit, onOpen: (List<Story>, Int) -> Unit,
+    everywhere: Boolean = false, onEverywhere: (Boolean) -> Unit = {}, everywhereAvailable: Boolean = false,
 ) {
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val q = query.trim().lowercase()
@@ -249,11 +264,15 @@ fun SearchScreen(
     val results = remember(live, local) { ((live ?: emptyList()) + local).distinctBy { it.url } }
     LazyColumn(Modifier.fillMaxSize().imePadding().haze(hz), contentPadding = PaddingValues(14.dp, top + 16.dp, 14.dp, 100.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Text(
-                when { q.isEmpty() -> "Recent stories"; waiting -> "Searching…"; else -> "${results.size} results" },
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (everywhereAvailable) FilterChip(everywhere, { onEverywhere(!everywhere) }, { Text("Everywhere") })
+                Text(
+                    when { q.isEmpty() -> "Recent stories"; waiting -> "Searching…"; else -> "${results.size} results" },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
+        if (everywhereAvailable && everywhere && q.isEmpty()) item { Text("Everywhere also searches other publishers worldwide, in your language (via Google News and Bing News). Hide a publisher or topic in Settings > Blocking.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         itemsIndexed(results) { i, s -> StoryCard(s, false) { onOpen(results, i) } }
     }
 }
@@ -263,12 +282,14 @@ fun SearchScreen(
 @Composable
 fun MyNewsScreen(
     hz: HazeState, selected: List<String>, topics: Map<String, List<Story>>, sources: List<Source>, bbcOn: Boolean,
-    onChange: (List<String>) -> Unit, onOpen: (List<Story>, Int) -> Unit, onSettings: () -> Unit,
+    onChange: (List<String>) -> Unit, onOpen: (List<Story>, Int) -> Unit,
+    everywhereOn: Boolean = false,
+    onSettings: () -> Unit,
 ) {
     var editing by rememberSaveable { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf<String?>(null) } // null = all sections
     if (editing || selected.isEmpty()) {
-        MyNewsEditor(hz, selected, sources, bbcOn, onChange) { editing = false }
+        MyNewsEditor(hz, selected, sources, bbcOn, onChange, everywhereOn) { editing = false }
         return
     }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
