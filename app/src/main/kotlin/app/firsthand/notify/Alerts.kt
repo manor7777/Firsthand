@@ -25,6 +25,7 @@ import app.firsthand.R
 import app.firsthand.data.AlertPlanner
 import app.firsthand.data.Author
 import app.firsthand.data.Blocking
+import app.firsthand.data.BlockedPublishers
 import app.firsthand.data.Breaking
 import app.firsthand.data.HomeData
 import app.firsthand.data.QuietHours
@@ -258,7 +259,8 @@ object BreakingCheck {
         }
         // "Only from topics I follow": a breaking story must be in a followed section (or match a followed keyword).
         if (prefs.alertOnlyFollows.first() && breaking.any { it.stories.isNotEmpty() }) {
-            val follows = prefs.categories.first().let { f -> if (bbcOn) f else f.filterNot(Categories::isBbc) }
+            val ewOn = prefs.everywhereEnabled.first()
+            val follows = prefs.categories.first().filter { (bbcOn || !Categories.isBbc(it)) && (ewOn || !Categories.isEverywhere(it)) }
             val urls = follows.filter { !Categories.isKeyword(it) }.flatMap { repo.followStories(it) }.map { it.url }.toSet()
             val kws = follows.filter(Categories::isKeyword).map { it.removePrefix(Categories.KW).lowercase() }
             for (i in breaking.indices) breaking[i] = breaking[i].let { g ->
@@ -286,7 +288,8 @@ object BreakingCheck {
         // Never alert about blocked keywords or blocked writers.
         val blockedRules = Blocking.parseAll(prefs.blockedTerms.first())
         val blockedWriters = prefs.blockedAuthors.first().map { Author.key(it) }.toSet()
-        val muted = { st: Story -> blockedRules.any { it.matches(st) } || st.authors.any { Author.key(it.name) in blockedWriters } }
+        val blockedPubs = prefs.blockedPublishers.first().map(BlockedPublishers::key).toSet()
+        val muted = { st: Story -> blockedRules.any { it.matches(st) } || BlockedPublishers.hides(st, blockedPubs) || st.authors.any { Author.key(it.name) in blockedWriters } }
         val plan = AlertPlanner.plan(groups, prefs.alertSeen.first(), prefs.alertPrimed.first().toSet(), muted)
         prefs.setAlertSeen(plan.seen)
         prefs.setAlertPrimed(plan.primed)

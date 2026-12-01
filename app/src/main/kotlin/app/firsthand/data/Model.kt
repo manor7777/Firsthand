@@ -113,6 +113,12 @@ object Categories {
     }
     fun isKeyword(f: String) = f.startsWith(KW)
 
+    /** A keyword followed across every publisher (Everywhere search), stored as "ew:<word>". Only active while Everywhere is switched on. */
+    const val EW = "ew:"
+    fun isEverywhere(f: String) = f.startsWith(EW)
+    fun everywhereTerm(f: String) = f.removePrefix(EW)
+    fun everywhereFollow(term: String) = EW + term.trim().replace(Regex("\\s+"), " ").lowercase()
+
     /** Real BBC topics are stored as "topic:<id>|<name>" and read from feeds.bbci.co.uk/news/topics/<id>/rss.xml. */
     const val TOPIC = "topic:"
     fun isTopic(f: String) = f.startsWith(TOPIC)
@@ -165,6 +171,7 @@ object Categories {
     /** Who publishes a follow's stories, for display: BBC for its sections and topics, else the source name. */
     fun publisherOf(f: String): String = when {
         isFeed(f) -> feedLabel(f).substringBefore(" · ")
+        isEverywhere(f) -> "Everywhere"
         else -> "BBC News"
     }
 
@@ -187,12 +194,13 @@ object Categories {
     fun isAnyAuthor(f: String) = isAuthor(f) || isXAuthor(f)
     /** Follows that read from BBC News: its section feeds, topics and writers. (Keywords and other publishers' follows are not.) */
     fun isBbc(f: String) = f in feeds || isTopic(f) || isAuthor(f)
-    fun isValid(f: String) = f in feeds || isKeyword(f) ||
+    fun isValid(f: String) = f in feeds || isKeyword(f) || (isEverywhere(f) && everywhereTerm(f).length in 2..60 && '\n' !in f) ||
         (isFeed(f) && Sources.validUrl(feedUrl(f)) && feedLabel(f).length in 1..120 && '\n' !in f) ||
         (isXAuthor(f) && xauthorName(f).length in 2..80 && '\n' !in f) || (isTopic(f) && topicId(f).matches(Regex("[a-z0-9]{6,20}"))) ||
         (isAuthor(f) && authorName(f).length in 2..80 && '\n' !in f)
     fun label(f: String) = when {
         isKeyword(f) -> "“${f.removePrefix(KW)}”"
+        isEverywhere(f) -> "“${everywhereTerm(f)}” · Everywhere"
         isAuthor(f) -> "by ${authorName(f)}"
         isXAuthor(f) -> "by ${xauthorName(f)}"
         isFeed(f) -> feedLabel(f)

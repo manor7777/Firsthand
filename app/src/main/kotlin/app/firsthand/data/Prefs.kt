@@ -92,6 +92,21 @@ class Prefs(private val ctx: Context) {
     val blockedTerms: Flow<List<String>> = ctx.store.data.map { it[termsKey]?.split('\n')?.filter(String::isNotBlank) ?: emptyList() }
     suspend fun setBlockedTerms(v: List<String>) { ctx.store.edit { it[termsKey] = v.joinToString("\n") } }
 
+    // Publishers whose stories are hidden everywhere ("Sky News", "dailymail.co.uk"), one per line (see BlockedPublishers).
+    private val pubsKey = stringPreferencesKey("blocked_publishers")
+    val blockedPublishers: Flow<List<String>> = ctx.store.data.map { it[pubsKey]?.split('\n')?.filter(String::isNotBlank) ?: emptyList() }
+    suspend fun setBlockedPublishers(v: List<String>) { ctx.store.edit { it[pubsKey] = v.joinToString("\n") } }
+
+    // Master switch for Everywhere (Google News / Bing News): off hides the Search chip, "Everywhere" follows and the home section.
+    private val everywhereOnKey = booleanPreferencesKey("everywhere_enabled")
+    val everywhereEnabled: Flow<Boolean> = ctx.store.data.map { it[everywhereOnKey] ?: false }
+    suspend fun setEverywhereEnabled(v: Boolean) { ctx.store.edit { it[everywhereOnKey] = v } }
+
+    // Whether Search also looks across publishers worldwide (Google News / Bing News feeds).
+    private val everywhereKey = booleanPreferencesKey("search_everywhere")
+    val searchEverywhere: Flow<Boolean> = ctx.store.data.map { it[everywhereKey] ?: false }
+    suspend fun setSearchEverywhere(v: Boolean) { ctx.store.edit { it[everywhereKey] = v } }
+
     // BBC News is a source like any other and can be switched off (its follows are kept, just hidden, so switching back restores them).
     private val bbcKey = booleanPreferencesKey("bbc_enabled")
     private val readAnyKey = booleanPreferencesKey("read_any_site")

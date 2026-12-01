@@ -71,6 +71,10 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     val pages by vm.pages.collectAsStateWithLifecycle()
     val blocked by vm.blockedAuthors.collectAsStateWithLifecycle()
     val blockedTerms by vm.blockedTerms.collectAsStateWithLifecycle()
+    val blockedPubs by vm.blockedPublishers.collectAsStateWithLifecycle()
+    val everywhere by vm.searchEverywhere.collectAsStateWithLifecycle()
+    val everywhereOn by vm.everywhereOn.collectAsStateWithLifecycle()
+    val everywhereHome by vm.everywhereHome.collectAsStateWithLifecycle()
     val sources by vm.sources.collectAsStateWithLifecycle()
     val bbcOn by vm.bbcEnabled.collectAsStateWithLifecycle()
     val bar = barIds.mapNotNull(Tab::of)
@@ -117,9 +121,9 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     Box(Modifier.fillMaxSize()) {
         Surface(Modifier.fillMaxSize().then(if (underReader) hideUnder else Modifier), color = MaterialTheme.colorScheme.surface) {
             when {
-                searching -> SearchScreen(hz, query, pool, hits, vm::search, open)
-                tab == Tab.MyNews -> MyNewsScreen(hz, cats, topics, sources, bbcOn, vm::setCategories, open) { settingsOpen = true }
-                else -> HomeScreen(hz, home.breaking, home.mostRead, forYou, bbcOn, tab == Tab.Breaking, refreshing, vm::refresh, open) { settingsOpen = true }
+                searching -> SearchScreen(hz, query, pool, hits, vm::search, open, everywhere, vm::setSearchEverywhere, everywhereOn)
+                tab == Tab.MyNews -> MyNewsScreen(hz, cats, topics, sources, bbcOn, vm::setCategories, open, everywhereOn = everywhereOn) { settingsOpen = true }
+                else -> HomeScreen(hz, home.breaking, home.mostRead, forYou, bbcOn, tab == Tab.Breaking, refreshing, vm::refresh, open, everywhere = everywhereHome) { settingsOpen = true }
             }
         }
         // No blur band behind the bar: only the rounded dock itself is frosted, so stories show through around it.
@@ -174,7 +178,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
         }
         AnimatedVisibility(settingsOpen, enter = slideInHorizontally { it }, exit = slideOutHorizontally { it }) {
             SettingsScreen(accent, mode, vm::setAccent, vm::setThemeMode, vm::resetBarOrder, vm::exportJson, vm::importJson, alerts, updates,
-                BlockedUi(blocked, vm::unblockAuthor, blockedTerms, vm::addBlockedTerm, vm::removeBlockedTerm), SourcesUi(sources, vm::addSource, vm::addCustomSource, vm::removeSource, bbcOn, vm::setBbcEnabled, readAny, vm::setReadAnySite)) { settingsOpen = false }
+                BlockedUi(blocked, vm::unblockAuthor, blockedTerms, vm::addBlockedTerm, vm::removeBlockedTerm, blockedPubs, vm::addBlockedPublisher, vm::removeBlockedPublisher), SourcesUi(sources, vm::addSource, vm::addCustomSource, vm::removeSource, bbcOn, vm::setBbcEnabled, readAny, vm::setReadAnySite, everywhereOn, vm::setEverywhereOn)) { settingsOpen = false }
         }
     }
     }
