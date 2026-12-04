@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -91,35 +92,46 @@ private fun Pill(text: String, container: androidx.compose.ui.graphics.Color, co
 private fun SectionLabel(t: String) =
     Text(t.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 2.dp))
 
+private const val CHIP_BREAKING = "Breaking"
+private const val CHIP_MOST_READ = "Most read"
+
+/**
+ * For you, with BBC's Breaking and Most read folded in so they need no tab of their own: "All" opens with a few breaking
+ * stories (when there are any) above your mix, and the chips under the title narrow it to Breaking, Most read or one topic.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
-    hz: HazeState, breaking: List<Story>, mostRead: List<Story>, forYou: List<Story>, bbcOn: Boolean, breakingPage: Boolean,
+    hz: HazeState, breaking: List<Story>, mostRead: List<Story>, forYou: List<Story>, bbcOn: Boolean,
     refreshing: Boolean, onRefresh: () -> Unit, onOpen: (List<Story>, Int) -> Unit,
     /** The "From everywhere" selection (empty unless Everywhere is switched on). */
     everywhere: List<Story> = emptyList(),
     onSettings: () -> Unit,
 ) {
-    val mode = if (bbcOn && breakingPage) 1 else 0 // 1 = Breaking; without BBC there is no Breaking page
     val headerH = 117.dp // title row and the chip row (the same height as My News, so the first section label sits at the same height on every tab)
     val view = LocalView.current
     val state = rememberPullToRefreshState()
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     LaunchedEffect(state.distanceFraction >= 1f) { if (state.distanceFraction >= 1f) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
 
-    // Filter chips under the title, like My News: the two Breaking lists, or the topics found in For you (shared category names).
+    // Filter chips under the title, like My News: Breaking and Most read (BBC News), then the topics found in For you (shared category names).
     fun topicOf(s: Story) = Categories.sharedName(s.category) ?: s.category.trim()
-    val chips: List<String> = if (mode == 1) listOf("Breaking now", "Most read")
-        else forYou.map(::topicOf).filter { it.isNotEmpty() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(8).map { it.key }
-    var picked by rememberSaveable(mode) { mutableStateOf<String?>(null) }
+    val hasBreaking = bbcOn && breaking.isNotEmpty()
+    val hasMost = bbcOn && mostRead.isNotEmpty()
+    val chips: List<String> = buildList {
+        if (hasBreaking) add(CHIP_BREAKING)
+        if (hasMost) add(CHIP_MOST_READ)
+        addAll(forYou.map(::topicOf).filter { it.isNotEmpty() }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(8).map { it.key })
+    }.distinct()
+    var picked by rememberSaveable { mutableStateOf<String?>(null) }
     val sel = picked?.takeIf { it in chips }
-    val showBreaking = sel == null || sel == "Breaking now"
-    val showMost = sel == null || sel == "Most read"
-    val breakingShown = if (showBreaking) breaking.take(5) else emptyList()
-    val mostShown = if (showMost) mostRead.take(5) else emptyList()
-    val forYouShown = if (sel == null) forYou else forYou.filter { topicOf(it) == sel }
-    val everywhereShown = if (mode == 0 && sel == null) everywhere.filter { e -> forYou.none { it.url == e.url } }.take(6) else emptyList()
-    val flat = if (mode == 1) breakingShown + mostShown else forYouShown + everywhereShown
+    val breakingOnly = sel == CHIP_BREAKING
+    val mostOnly = sel == CHIP_MOST_READ
+    val breakingShown = when { breakingOnly -> breaking.take(10); sel == null && hasBreaking -> breaking.take(3); else -> emptyList() }
+    val mostShown = if (mostOnly) mostRead.take(10) else emptyList()
+    val mix = if (sel == null) forYou.filter { f -> breakingShown.none { it.url == f.url } } else if (breakingOnly || mostOnly) emptyList() else forYou.filter { topicOf(it) == sel }
+    val everywhereShown = if (sel == null) everywhere.filter { e -> forYou.none { it.url == e.url } && breakingShown.none { it.url == e.url } }.take(6) else emptyList()
+    val flat = breakingShown + mostShown + mix + everywhereShown
 
     Box(Modifier.fillMaxSize()) {
         PullToRefreshBox(
@@ -133,12 +145,15 @@ fun HomeScreen(
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top + headerH, bottom = 110.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (mode == 1) {
-                    if (showBreaking) item { SectionLabel("Breaking now") }
+                if (breakingShown.isNotEmpty()) {
+                    item { SectionLabel("Breaking now") }
                     itemsIndexed(breakingShown) { i, s -> StoryCard(s, big = i == 0) { onOpen(flat, i) } }
-                    if (showMost) item { SectionLabel("Most read") }
-                    itemsIndexed(mostShown) { i, s -> StoryCard(s, false, rank = i + 1) { onOpen(flat, breakingShown.size + i) } }
-                } else {
+                }
+                if (mostShown.isNotEmpty()) {
+                    item { SectionLabel("Most read") }
+                    itemsIndexed(mostShown) { i, s -> StoryCard(s, false, rank = i + 1) { onOpen(flat, i) } }
+                }
+                if (!breakingOnly && !mostOnly) {
                     item { SectionLabel("Top for you") }
                     if (forYou.isEmpty()) item {
                         Text(
@@ -147,18 +162,47 @@ fun HomeScreen(
                             Modifier.padding(4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    itemsIndexed(forYouShown) { i, s -> StoryCard(s, big = i == 0) { onOpen(flat, i) } }
+                    itemsIndexed(mix) { i, s -> StoryCard(s, big = i == 0 && breakingShown.isEmpty()) { onOpen(flat, breakingShown.size + i) } }
                     if (everywhereShown.isNotEmpty()) {
                         item { SectionLabel("From everywhere") }
-                        itemsIndexed(everywhereShown) { i, s -> StoryCard(s, false) { onOpen(flat, forYouShown.size + i) } }
+                        itemsIndexed(everywhereShown) { i, s -> StoryCard(s, false) { onOpen(flat, breakingShown.size + mix.size + i) } }
                     }
                 }
             }
         }
         EdgeScrim(hz, atTop = true, Modifier.align(Alignment.TopCenter).height(top + headerH))
         Column(Modifier.fillMaxWidth().padding(top = top + 4.dp)) {
-            PageHeaderRow(if (mode == 1) "Breaking" else "For you", Modifier.padding(horizontal = 12.dp)) { IconButton(onSettings) { Icon(Icons.Filled.Settings, "Settings") } }
+            PageHeaderRow("For you", Modifier.padding(horizontal = 12.dp)) { IconButton(onSettings) { Icon(Icons.Filled.Settings, "Settings") } }
             if (chips.isNotEmpty()) ChipRow(hz, listOf("All") + chips, if (sel == null) 0 else 1 + chips.indexOf(sel), { i -> picked = if (i == 0) null else chips[i - 1] })
+        }
+    }
+}
+
+/** Favourites: stories saved with the heart in the reader, newest saved first. The heart on a card takes it off the list. */
+@Composable
+fun FavoritesScreen(hz: HazeState, stories: List<Story>, onOpen: (List<Story>, Int) -> Unit, onUnfavorite: (Story) -> Unit, onSettings: () -> Unit) {
+    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    Column(Modifier.fillMaxSize()) {
+        PageHeaderRow("Favourites", Modifier.padding(horizontal = 12.dp).padding(top = top + 4.dp)) { IconButton(onSettings) { Icon(Icons.Filled.Settings, "Settings") } }
+        LazyColumn(
+            Modifier.fillMaxSize().haze(hz),
+            contentPadding = PaddingValues(14.dp, 8.dp, 14.dp, 110.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (stories.isEmpty()) item {
+                Text(
+                    "Nothing saved yet. Tap the heart at the top of any article to keep it here.",
+                    Modifier.padding(4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            itemsIndexed(stories, key = { _, s -> s.url }) { i, s ->
+                Box {
+                    StoryCard(s, big = false) { onOpen(stories, i) }
+                    IconButton({ onUnfavorite(s) }, Modifier.align(Alignment.TopEnd)) {
+                        Icon(Icons.Filled.Favorite, "Remove from favourites", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
         }
     }
 }

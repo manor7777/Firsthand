@@ -1,5 +1,8 @@
 package app.firsthand.data
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class Story(
     val id: String,
     val title: String,
@@ -222,6 +225,7 @@ data class LivePost(
 
 data class TopicRef(val id: String, val name: String)
 /** A credited writer from the article's byline. BBC publishes no author ID or page, only name and role. */
+@Serializable
 data class Author(val name: String, val role: String?, val source: String? = null) {
     companion object {
         /** Comparable form of a name: "Simon King " and "simon  king" are the same person. */

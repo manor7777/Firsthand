@@ -10,11 +10,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Newspaper
 import androidx.compose.material.icons.outlined.Search as SearchOutlined
 import androidx.compose.material3.Icon
@@ -51,8 +51,8 @@ import dev.chrisbanes.haze.HazeState
 /** The bottom bar's buttons. Search is one too: it opens the search field instead of a page. The user orders them (see [BarOrder]). */
 enum class Tab(val id: String, val label: String, val icon: ImageVector, val iconOff: ImageVector) {
     ForYou(BarOrder.FOR_YOU, "For you", Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome),
-    Breaking(BarOrder.BREAKING, "Breaking", Icons.Filled.Bolt, Icons.Outlined.Bolt),
     MyNews(BarOrder.MY_NEWS, "My News", Icons.Filled.Newspaper, Icons.Outlined.Newspaper),
+    Favorites(BarOrder.FAVORITES, "Favourites", Icons.Filled.Favorite, Icons.Outlined.FavoriteBorder),
     Search(BarOrder.SEARCH, "Search", Icons.Filled.Search, Icons.Outlined.SearchOutlined);
 
     companion object {
