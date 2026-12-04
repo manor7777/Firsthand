@@ -41,6 +41,8 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalView
 import app.firsthand.data.BlockScope
@@ -58,6 +60,7 @@ fun ArticlePager(
     topics: Map<String, List<TopicRef>>, follows: List<String>,
     video: VideoSupport, info: Map<String, ArticleInfo>, onAuthor: (Author) -> Unit, onTopic: (TopicRef) -> Unit,
     isTop: Boolean, onClose: () -> Unit, onBlockKeyword: (String, BlockScope) -> String?,
+    favorites: Set<String> = emptySet(), onFavorite: (Story) -> Unit = {},
 ) {
     BackHandler(enabled = isTop, onBack = onClose)
     val hz = remember { HazeState() }
@@ -89,6 +92,12 @@ fun ArticlePager(
                 Spacer(Modifier.weight(1f))
                 Box(Modifier.height(40.dp).glass(hz).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
                     Text("${pager.currentPage + 1} / ${stories.size}", style = MaterialTheme.typography.labelLarge)
+                }
+                Spacer(Modifier.width(8.dp))
+                val current = stories[pager.currentPage.coerceIn(0, stories.lastIndex)]
+                val saved = current.url in favorites
+                Box(Modifier.size(40.dp).glass(hz).tap { onFavorite(current) }, contentAlignment = Alignment.Center) {
+                    Icon(if (saved) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, if (saved) "Remove from favourites" else "Add to favourites", Modifier.size(20.dp), tint = if (saved) MaterialTheme.colorScheme.primary else LocalContentColor.current)
                 }
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.size(40.dp).glass(hz).tap { shareStory(ctx, stories[pager.currentPage.coerceIn(0, stories.lastIndex)]) }, contentAlignment = Alignment.Center) {

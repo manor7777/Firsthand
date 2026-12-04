@@ -54,10 +54,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setAccent(v: String) { viewModelScope.launch { prefs.setAccent(v) } }
     fun setThemeMode(v: String) { viewModelScope.launch { prefs.setTheme(v) } }
     private val barOrderStored = prefs.barOrder.stateIn(viewModelScope, SharingStarted.Eagerly, BarOrder.default)
-    /** The bottom bar's buttons in the user's order (Breaking left out without BBC News). */
-    val barOrder: StateFlow<List<String>> = combine(barOrderStored, bbcEnabled) { o, b -> BarOrder.visible(o, b) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, BarOrder.default)
-    fun setBarOrder(visible: List<String>) { viewModelScope.launch { prefs.setBarOrder(BarOrder.merge(visible, barOrderStored.value)) } }
+    /** The bottom bar's buttons in the user's order. */
+    val barOrder: StateFlow<List<String>> = barOrderStored
+    fun setBarOrder(order: List<String>) { viewModelScope.launch { prefs.setBarOrder(BarOrder.normalise(order)) } }
+
+    /** Saved stories (hearts), newest first, as stored; [favorites] is the same list behind blocking. */
+    private val favoritesStored = prefs.favorites.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val favoriteUrls: StateFlow<Set<String>> = favoritesStored.map { l -> l.map { it.url }.toSet() }.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+    fun toggleFavorite(s: Story) { viewModelScope.launch { prefs.setFavorites(Favorites.toggle(favoritesStored.value, s)) } }
     fun resetBarOrder() { viewModelScope.launch { prefs.setBarOrder(BarOrder.default) } }
     /** Starts true (hidden) so the tip doesn't flash before the saved value loads. */
     val barTipSeen = prefs.barTipSeen.stateIn(viewModelScope, SharingStarted.Eagerly, true)
@@ -227,11 +231,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val alertKeywords: List<String> = emptyList(), val quietEnabled: Boolean = false, val quietStart: Int = 22, val quietEnd: Int = 7,
         val barOrder: List<String> = emptyList(), val readAnySite: Boolean = true,
         val blockedPublishers: List<String> = emptyList(), val searchEverywhere: Boolean = false, val everywhere: Boolean = false,
+        val favorites: List<Story> = emptyList(),
     )
 
     fun exportJson(): String = kotlinx.serialization.json.Json { prettyPrint = true }
         .encodeToString(SettingsExport.serializer(), SettingsExport(1, follows.value, accent.value, themeMode.value, alertOnlyFollows.value, alertMode.value, alertInterval.value, blockedAuthors.value, sourceEntries.value, bbcEnabled.value, blockedTerms.value,
-            alertBreaking.value, alertOffSources.value, alertCategories.value, alertKeywords.value, quietEnabled.value, quietStart.value, quietEnd.value, barOrderStored.value, readAnySite.value, blockedPublishers.value, searchEverywhere.value, everywhereOn.value))
+            alertBreaking.value, alertOffSources.value, alertCategories.value, alertKeywords.value, quietEnabled.value, quietStart.value, quietEnd.value, barOrderStored.value, readAnySite.value, blockedPublishers.value, searchEverywhere.value, everywhereOn.value, favoritesStored.value))
 
     /** Validates then applies an exported settings file. Returns false if it isn't one. */
     fun importJson(text: String): Boolean = runCatching {
@@ -254,6 +259,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (e.barOrder.isNotEmpty()) prefs.setBarOrder(BarOrder.normalise(e.barOrder))
             prefs.setBlockedTerms(Blocking.parseAll(e.blockedTerms).map { it.line })
             prefs.setBlockedPublishers(e.blockedPublishers.mapNotNull(BlockedPublishers::clean).distinctBy(BlockedPublishers::key))
+            if (e.favorites.isNotEmpty()) prefs.setFavorites(Favorites.clean(e.favorites)) // older exports have none: keep what is saved
             prefs.setSearchEverywhere(e.searchEverywhere)
             prefs.setEverywhereEnabled(e.everywhere)
             prefs.setSources(e.sources.filter { Sources.resolve(it) != null }.distinct())
@@ -464,6 +470,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val lists = m.values.toList()
         buildList { for (i in 0 until 6) lists.forEach { l -> l.getOrNull(i)?.let(::add) } }.distinctBy { it.url }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** The favourites page: saved stories, newest saved first, with blocking applied like every other list. */
+    val favorites: StateFlow<List<Story>> = combine(favoritesStored, hidden) { l, h -> l.visible(h) }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val searchPool: StateFlow<List<Story>> = combine(_home, _byCat, _top, hidden) { h, by, top, hid ->
         (h.breaking + h.mostRead + top + by.values.flatten()).distinctBy { it.url }.visible(hid)

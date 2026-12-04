@@ -116,6 +116,11 @@ class Prefs(private val ctx: Context) {
     val bbcEnabled: Flow<Boolean> = ctx.store.data.map { it[bbcKey] ?: true }
     suspend fun setBbcEnabled(v: Boolean) { ctx.store.edit { it[bbcKey] = v } }
 
+    // Saved stories (hearts), newest first, as JSON (see Favorites).
+    private val favoritesKey = stringPreferencesKey("favorites")
+    val favorites: Flow<List<Story>> = ctx.store.data.map { Favorites.decode(it[favoritesKey]) }
+    suspend fun setFavorites(v: List<Story>) { ctx.store.edit { it[favoritesKey] = Favorites.encode(v) } }
+
     // Added news sources: "p:<catalogue id>" or "c:<https rss url>|<name>", one per line (see Sources).
     private val sourcesKey = stringPreferencesKey("sources")
     val sources: Flow<List<String>> = ctx.store.data.map { it[sourcesKey]?.split('\n')?.filter(String::isNotBlank) ?: emptyList() }

@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.firsthand.AppViewModel
@@ -23,11 +24,22 @@ import app.firsthand.data.Story
 import dev.chrisbanes.haze.HazeState
 
 /** Full-screen pages opened over the tabs. Kept as a stack so back returns one step at a time (article -> writer -> article). */
-private sealed interface Screen {
+internal sealed interface Screen {
     val id: Long
     data class Reader(override val id: Long, val list: List<Story>, val index: Int) : Screen
     data class Writer(override val id: Long, val name: String, val role: String?, val source: String?) : Screen
     data class Topic(override val id: Long, val topicId: String, val name: String) : Screen
+}
+
+/**
+ * The pages open over the tabs, held in a ViewModel so they survive a rotation (or any other configuration change): the activity
+ * is rebuilt, but the article being read, its place in the swipe list and the pages under it come straight back.
+ */
+internal class Navigation : ViewModel() {
+    val stack = mutableStateListOf<Screen>()
+    var nextId = 0L
+    /** Pages that have already slid in, so a rebuilt screen shows them in place instead of animating again. */
+    val entered = HashSet<Long>()
 }
 
 @Composable
@@ -47,10 +59,10 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     val aMode by vm.alertMode.collectAsStateWithLifecycle()
     val aInt by vm.alertInterval.collectAsStateWithLifecycle()
 
-    val stack = remember { mutableStateListOf<Screen>() }
-    var nextId by remember { mutableLongStateOf(0L) }
-    fun push(make: (Long) -> Screen) { stack.add(make(nextId++)) }
-    fun pop() { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+    val nav = viewModel<Navigation>()
+    val stack = nav.stack
+    fun push(make: (Long) -> Screen) { stack.add(make(nav.nextId++)) }
+    fun pop() { if (stack.isNotEmpty()) nav.entered.remove(stack.removeAt(stack.lastIndex).id) }
 
     val pending by vm.pendingOpen.collectAsStateWithLifecycle()
     LaunchedEffect(pending) {
@@ -77,6 +89,8 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     val everywhereHome by vm.everywhereHome.collectAsStateWithLifecycle()
     val sources by vm.sources.collectAsStateWithLifecycle()
     val bbcOn by vm.bbcEnabled.collectAsStateWithLifecycle()
+    val favorites by vm.favorites.collectAsStateWithLifecycle()
+    val favoriteUrls by vm.favoriteUrls.collectAsStateWithLifecycle()
     val bar = barIds.mapNotNull(Tab::of)
     // The home page is the first button that is a page (the second one when Search comes first).
     val homeTab = Tab.of(app.firsthand.data.BarOrder.home(barIds)) ?: Tab.ForYou
@@ -123,7 +137,8 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
             when {
                 searching -> SearchScreen(hz, query, pool, hits, vm::search, open, everywhere, vm::setSearchEverywhere, everywhereOn)
                 tab == Tab.MyNews -> MyNewsScreen(hz, cats, topics, sources, bbcOn, vm::setCategories, open, everywhereOn = everywhereOn) { settingsOpen = true }
-                else -> HomeScreen(hz, home.breaking, home.mostRead, forYou, bbcOn, tab == Tab.Breaking, refreshing, vm::refresh, open, everywhere = everywhereHome) { settingsOpen = true }
+                tab == Tab.Favorites -> FavoritesScreen(hz, favorites, open, vm::toggleFavorite) { settingsOpen = true }
+                else -> HomeScreen(hz, home.breaking, home.mostRead, forYou, bbcOn, refreshing, vm::refresh, open, everywhere = everywhereHome) { settingsOpen = true }
             }
         }
         // No blur band behind the bar: only the rounded dock itself is frosted, so stories show through around it.
@@ -138,7 +153,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
         stack.forEachIndexed { i, sc ->
             key(sc.id) {
                 val isTop = i == stack.lastIndex
-                val shown = remember { MutableTransitionState(false) }.apply { targetState = true }
+                val shown = remember { MutableTransitionState(sc.id in nav.entered) }.apply { targetState = true; nav.entered.add(sc.id) }
                 AnimatedVisibility(shown, modifier = if (!isTop || settingsOpen) hideUnder else Modifier, enter = slideInHorizontally { it }) {
                     when (sc) {
                         is Screen.Reader -> ArticlePager(
@@ -147,6 +162,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
                             onAuthor = { a -> push { Screen.Writer(it, a.name, a.role, a.source) } },
                             onTopic = { t -> push { Screen.Topic(it, t.id, t.name) } },
                             isTop = isTop, onClose = ::pop, onBlockKeyword = vm::addBlockedTerm,
+                            favorites = favoriteUrls, onFavorite = vm::toggleFavorite,
                         )
                         is Screen.Writer -> {
                             val key = if (sc.source != null) Categories.xauthorFollow(sc.name) else Categories.authorFollow(sc.name)
