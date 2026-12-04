@@ -132,7 +132,8 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     // scroll capture ("extended screenshot") and screen readers walk that tree, and would otherwise grab the feed under the article.
     val hideUnder: Modifier = Modifier.clearAndSetSemantics { }
     val underReader = stack.isNotEmpty() || settingsOpen
-    Box(Modifier.fillMaxSize()) {
+    val hapticView = androidx.compose.ui.platform.LocalView.current
+    Box(Modifier.fillMaxSize().tapHaptics(hapticView)) {
         Surface(Modifier.fillMaxSize().then(if (underReader) hideUnder else Modifier), color = MaterialTheme.colorScheme.surface) {
             when {
                 searching -> SearchScreen(hz, query, pool, hits, vm::search, open, everywhere, vm::setSearchEverywhere, everywhereOn)

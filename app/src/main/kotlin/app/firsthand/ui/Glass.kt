@@ -27,6 +27,11 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -205,6 +210,23 @@ fun ChipRow(hz: HazeState, labels: List<String>, selected: Int, onSelect: (Int) 
 /** A tap with no press ripple: on the glass pills and chips the square ripple showed up before the press had finished. */
 fun Modifier.tap(onClick: () -> Unit): Modifier = this.composed {
     clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onClick)
+}
+
+/**
+ * A small haptic tick whenever something is tapped. It watches the whole subtree without consuming anything: a tap that a button,
+ * card, chip or switch handled has its release consumed by that control, while scrolls, swipes and taps on nothing are not, so this
+ * covers every control (existing and future) without wiring each one. Follows the system's touch-feedback setting.
+ */
+fun Modifier.tapHaptics(view: android.view.View): Modifier = this.pointerInput(view) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        var handled = false
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Final)
+            if (event.changes.any { it.changedToUpIgnoreConsumed() && it.isConsumed }) handled = true
+        } while (event.changes.any { it.pressed })
+        if (handled) view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+    }
 }
 
 /** The title row every top-level page shares (same type size, height and icon position), so the pages line up when you switch between them. */
