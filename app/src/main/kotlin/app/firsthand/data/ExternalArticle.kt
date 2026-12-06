@@ -11,7 +11,7 @@ import org.jsoup.nodes.Element
  * found the reader falls back to the feed summary with an "Open original" button.
  */
 object ExternalArticle {
-    class Parsed(val blocks: List<Block>, val authors: List<Author>, val published: String?, val updated: String?, val paywalled: Boolean = false)
+    class Parsed(val blocks: List<Block>, val authors: List<Author>, val published: String?, val updated: String?, val paywalled: Boolean = false, val videoHint: Boolean = false, val description: String? = null)
 
     /** Article text from an HTML fragment or whole page. */
     fun blocks(html: String, baseUrl: String): List<Block> {
@@ -43,9 +43,18 @@ object ExternalArticle {
         return Parsed(
             listOfNotNull(video) + text + described, authors,
             ld.firstNotNullOfOrNull { it.str("datePublished") }?.let(::iso), ld.firstNotNullOfOrNull { it.str("dateModified") }?.let(::iso),
-            paywalled(ld),
+            paywalled(ld), video == null && videoHint(doc, all, url),
+            description = if (text.isEmpty() && video == null) pageDescription(doc, all) else null,
         )
     }
+
+    /** The page describes itself as a video (schema.org VideoObject, a `<video>` tag, og:type video) but gave no direct address. */
+    internal fun videoHint(doc: org.jsoup.nodes.Document, ld: List<JsonObject>, url: String) =
+        ld.any(::isVideoObject) || doc.selectFirst("video") != null ||
+            doc.selectFirst("meta[property=og:type]")?.attr("content")?.contains("video", true) == true || Regex("(?i)/videos?/").containsMatchIn(url)
+
+    private fun pageDescription(doc: org.jsoup.nodes.Document, ld: List<JsonObject>) =
+        (ld.firstNotNullOfOrNull { it.str("description") } ?: doc.selectFirst("meta[property=og:description]")?.attr("content"))?.trim()?.takeIf { it.length >= 40 }
 
     /** schema.org's own flag: `isAccessibleForFree` false on the article (as a boolean or the string "False"). */
     internal fun paywalled(ld: List<JsonObject>) = ld.any {
