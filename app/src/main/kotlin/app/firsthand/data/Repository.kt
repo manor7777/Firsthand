@@ -272,7 +272,13 @@ class Repository(ctx: Context) {
 
     /** A story for a tapped link to an added source's article: headline, summary and picture from the page's preview tags. */
     suspend fun storyFromSourceLink(url: String, source0: String, pageName: Boolean = false, openUrl: String? = null): Story {
-        val m = withTimeoutOrNull(6_000) { runCatching { ArticleParser.meta(get(url, referer = if (openUrl != null) "https://www.google.com/" else null)) }.getOrNull() }
+        val ref = if (openUrl != null) "https://www.google.com/" else null
+        var m = withTimeoutOrNull(6_000) { runCatching { ArticleParser.meta(get(url, referer = ref)) }.getOrNull() }
+        // Some publishers (Sky News video pages, for one) refuse a plain request: ask the hidden browser, as the article reader does.
+        if (m?.title == null) {
+            val html = withTimeoutOrNull(16_000) { runCatching { WebFetch.html(appCtx, url, timeoutMs = 9_000, referer = ref) }.getOrNull() }
+            m = html?.let { ArticleParser.meta(it) }?.takeIf { it.title != null } ?: m
+        }
         // Page titles usually end with the site name ("Headline | Example Post"); the reader shows the source separately.
         val source = if (pageName) m?.siteName?.trim()?.takeIf { it.length in 2..40 } ?: source0 else source0
         val title = m?.title?.replace(Regex("\\s*[|\\-\u2013\\u2014:]\\s*" + Regex.escape(source) + ".*$", RegexOption.IGNORE_CASE), "")?.trim()?.takeIf { it.isNotEmpty() }
