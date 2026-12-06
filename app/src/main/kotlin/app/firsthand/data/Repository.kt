@@ -206,6 +206,17 @@ class Repository(ctx: Context) {
     /** A page that arrived through a Google link is asked for as Google sent us (Google News Showcase pages are free to visitors from Google). */
     private fun googleRef(story: Story): String? = if (story.openUrl != null) "https://www.google.com/" else null
 
+    /**
+     * A video page whose player is script-built has no address in its markup. Use the stream the hidden browser saw it request; failing that,
+     * show the page's own player inline, so the video still plays. The page's description goes under it.
+     */
+    private fun withVideo(p: ExternalArticle.Parsed, story: Story, stream: String?): ExternalArticle.Parsed {
+        if (p.blocks.any { it is Block.Video } || (stream == null && !p.videoHint)) return p
+        val desc = (p.description ?: story.summary.takeIf { it.length >= 40 })?.let { Block.Paragraph(it) }
+        val player = if (stream != null) Block.Video(stream, story.imageUrl, null) else Block.Embed(story.url)
+        return ExternalArticle.Parsed(listOf(player) + p.blocks + listOfNotNull(desc.takeIf { p.blocks.none { b -> b is Block.Paragraph } }), p.authors, p.published, p.updated, p.paywalled, false, p.description)
+    }
+
     private fun renderedFile(url: String) = File(dir, url.hashCode().toString() + ".web")
     private suspend fun parsePage(html: String, story: Story) = withContext(Dispatchers.Default) { ExternalArticle.parse(html, story.url, story.source) }
 
@@ -234,14 +245,17 @@ class Repository(ctx: Context) {
                     catch (e: Exception) { /* no connection: a hidden browser would not help */ }
                     if (page != null) { parsed = parsePage(page, story); if (parsed.blocks.isEmpty()) needBrowser = true }
                 }
-                if ((parsed == null || parsed.blocks.isEmpty()) && needBrowser) {
-                    val html = WebFetch.html(appCtx, story.url, referer = googleRef(story))
-                    if (html != null) {
-                        val p = parsePage(html, story)
-                        if (p.blocks.isNotEmpty()) { runCatching { renderedFile(story.url).writeText(html.take(3_000_000)) }; parsed = p }
-                        else if (parsed == null) parsed = p
+                var stream: String? = null
+                if ((parsed == null || parsed.blocks.isEmpty() || parsed.videoHint) && needBrowser) {
+                    val r = WebFetch.fetch(appCtx, story.url, referer = googleRef(story))
+                    if (r != null) {
+                        val p = parsePage(r.html, story)
+                        stream = r.stream
+                        if (p.blocks.isNotEmpty() && stream == null) { runCatching { renderedFile(story.url).writeText(r.html.take(3_000_000)) }; parsed = p }
+                        else if (parsed == null || parsed.blocks.isEmpty() || stream != null) parsed = p
                     }
                 }
+                parsed = parsed?.let { withVideo(it, story, stream) }
                 val p = parsed
                 if (p != null) {
                     paywalled = p.paywalled && p.blocks.isEmpty()
