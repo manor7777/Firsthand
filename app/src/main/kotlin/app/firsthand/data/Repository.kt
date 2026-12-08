@@ -216,7 +216,7 @@ class Repository(ctx: Context) {
     suspend fun authorStories(name: String): List<Story> = coroutineScope {
         val want = Author.key(name)
         val already = read.values.filter { (_, a) -> a.any { Author.key(it.name) == want } }.map { it.first }
-        val candidates = search(name).filter { DeepLinks.parse(it.url) is DeepLinks.Link.Article }.take(15)
+        val candidates = search(name).filter { DeepLinks.parse(it.url) is DeepLinks.Link.Article }.take(24)
         val verified = candidates.map { s ->
             async { s.takeIf { runCatching { ArticleParser.byline(get(s.url)) }.cancellable().getOrDefault(emptyList()).any { Author.key(it.name) == want } } }
         }.mapNotNull { it.await() }
