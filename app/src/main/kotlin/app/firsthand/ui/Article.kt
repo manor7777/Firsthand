@@ -37,6 +37,7 @@ import app.firsthand.data.LivePost
 import kotlinx.coroutines.delay
 import app.firsthand.data.Story
 import android.content.Context
+import androidx.compose.ui.unit.isSpecified
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -48,6 +49,11 @@ import androidx.compose.ui.platform.LocalView
 import app.firsthand.data.BlockScope
 import app.firsthand.data.Blocking
 import coil.compose.AsyncImage
+import app.firsthand.data.ReadingTime
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Stop
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 
@@ -61,12 +67,21 @@ fun ArticlePager(
     video: VideoSupport, info: Map<String, ArticleInfo>, onAuthor: (Author) -> Unit, onTopic: (TopicRef) -> Unit,
     isTop: Boolean, onClose: () -> Unit, onBlockKeyword: (String, BlockScope) -> String?,
     favorites: Set<String> = emptySet(), onFavorite: (Story) -> Unit = {},
+    /** Called for each story shown, so its card can be marked as read. */
+    onRead: (Story) -> Unit = {},
+    /** Loads an article again after it failed (offline, timeout). */
+    retry: (Story) -> Unit = {},
 ) {
     BackHandler(enabled = isTop, onBack = onClose)
     val hz = remember { HazeState() }
     val pager = rememberPagerState(start) { stories.size }
     val ctx = LocalContext.current
     val view = LocalView.current
+    LaunchedEffect(pager.currentPage, isTop) { if (isTop) stories.getOrNull(pager.currentPage)?.let(onRead) }
+    // Listen: the phone's own text-to-speech reads the story on screen; swiping to another story stops it.
+    val speaker = remember { Speaker(ctx) }
+    DisposableEffect(Unit) { onDispose { speaker.shutdown() } }
+    LaunchedEffect(pager.currentPage) { speaker.stop() }
     // Selected text can be copied, shared or blocked as a keyword; the menu hands the text here.
     var blockText by remember { mutableStateOf<String?>(null) }
     val toolbar = remember(view) { FirsthandTextToolbar(view) { blockText = it } }
@@ -82,7 +97,7 @@ fun ArticlePager(
                         s.isLive -> LivePage(s, live[s.url], loadLive, pager.currentPage == p)
                         DeepLinks.parse(s.url) is DeepLinks.Link.Video ->
                             VideoPage(s, video, pager.currentPage == p && isTop, follows, onTopic)
-                        else -> ArticlePage(s, blocks[s.url], topics[s.url].orEmpty(), follows, info[s.url], onAuthor, onTopic)
+                        else -> ArticlePage(s, blocks[s.url], topics[s.url].orEmpty(), follows, info[s.url], onAuthor, onTopic) { retry(s) }
                     }
                 }
                 }
@@ -95,6 +110,13 @@ fun ArticlePager(
                 }
                 Spacer(Modifier.width(8.dp))
                 val current = stories[pager.currentPage.coerceIn(0, stories.lastIndex)]
+                Box(
+                    Modifier.size(40.dp).glass(hz).tap { if (speaker.speaking) speaker.stop() else speaker.speak(spokenText(current, blocks[current.url])) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(if (speaker.speaking) Icons.Filled.Stop else Icons.Filled.Headphones, if (speaker.speaking) "Stop reading aloud" else "Listen", Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(8.dp))
                 val saved = current.url in favorites
                 Box(Modifier.size(40.dp).glass(hz).tap { onFavorite(current) }, contentAlignment = Alignment.Center) {
                     Icon(if (saved) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, if (saved) "Remove from favourites" else "Add to favourites", Modifier.size(20.dp), tint = if (saved) MaterialTheme.colorScheme.primary else LocalContentColor.current)
@@ -155,8 +177,10 @@ private fun shareStory(ctx: Context, s: Story) {
 private fun ArticlePage(
     s: Story, blocks: List<Block>?, topics: List<TopicRef>, follows: List<String>,
     info: ArticleInfo?, onAuthor: (Author) -> Unit, onTopic: (TopicRef) -> Unit,
+    onRetry: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
+    val rs = LocalReaderStyle.current
     // The lead photo usually appears twice: as the story's image (feed thumbnail, or BBC's "BBC NEWS"-branded share image
     // for links) and as the first body image. Match them by file ID and show it once, preferring the clean body copy.
     val dup = leadDuplicate(s.imageUrl, blocks)
@@ -169,10 +193,13 @@ private fun ArticlePage(
         }
         item {
             Column(Modifier.padding(20.dp, 18.dp, 20.dp, 4.dp)) {
-                Text(s.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text(s.title, style = rs.apply(MaterialTheme.typography.headlineMedium, body = false), fontWeight = FontWeight.Bold)
                 Text(listOf(s.sourceName, s.sectionName).filter { it.isNotBlank() }.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                 info?.authors?.forEach { a -> BylineRow(a) { onAuthor(a) } }
-                dateLine(info)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp)) }
+                val minutes = blocks?.let(ReadingTime::ofBlocks)?.let(ReadingTime::label)
+                listOfNotNull(dateLine(info), minutes).joinToString(" \u00B7 ").takeIf { it.isNotEmpty() }?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
+                }
             }
         }
         when {
@@ -181,8 +208,11 @@ private fun ArticlePage(
                 // Parser found nothing (page format changed or offline): show the RSS summary and a link out.
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(s.summary, style = MaterialTheme.typography.bodyLarge)
-                    Text(if (info?.paywalled == true) "This story is behind the publisher's paywall." else "Full text isn't available in-app for this story.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FilledTonalButton({ ExternalBrowser.open(ctx, s.openUrl ?: s.url) }) { Text("Open original") }
+                    Text(if (info?.paywalled == true) "This story is behind the publisher's paywall." else "Full text isn't available in-app for this story. If you were offline, try again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton({ ExternalBrowser.open(ctx, s.openUrl ?: s.url) }) { Text("Open original") }
+                        if (info?.paywalled != true) OutlinedButton(onRetry) { Text("Try again") }
+                    }
                 }
             }
             else -> {
@@ -271,20 +301,33 @@ private fun relative(t: java.time.Instant): String {
 internal val LocalPageUrl = compositionLocalOf { "" }
 internal val LocalOpenLink = compositionLocalOf<(String) -> Unit> { {} }
 
+/** Reader text settings (Settings > General > Reader text): size and line spacing as factors, and serif or sans. */
+data class ReaderStyle(val scale: Float = 1f, val spacing: Float = 1.2f, val serif: Boolean = false) {
+    /** [base] at the chosen size and font; body text also gets the chosen line spacing. */
+    fun apply(base: androidx.compose.ui.text.TextStyle, body: Boolean = true): androidx.compose.ui.text.TextStyle = base.copy(
+        // Unspecified sizes can't be multiplied (it throws), so those are left as they are.
+        fontSize = if (base.fontSize.isSpecified) base.fontSize * scale else base.fontSize,
+        lineHeight = if (!base.lineHeight.isSpecified) base.lineHeight else if (body) base.lineHeight * (scale * spacing) else base.lineHeight * scale,
+        fontFamily = if (serif) androidx.compose.ui.text.font.FontFamily.Serif else base.fontFamily,
+    )
+}
+val LocalReaderStyle = compositionLocalOf { ReaderStyle() }
+
 @Composable
 internal fun BlockView(b: Block) {
     val pad = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+    val rs = LocalReaderStyle.current
     when (b) {
-        is Block.Paragraph -> Text(b.text, pad, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * 1.2f))
+        is Block.Paragraph -> Text(b.text, pad, style = rs.apply(MaterialTheme.typography.bodyLarge))
         is Block.Link -> {
             val open = LocalOpenLink.current
             Text(
                 b.text, pad.clickable { open(b.url) }, color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = MaterialTheme.typography.bodyLarge.lineHeight * 1.2f, textDecoration = TextDecoration.Underline),
+                style = rs.apply(MaterialTheme.typography.bodyLarge).copy(textDecoration = TextDecoration.Underline),
             )
         }
-        is Block.Heading -> Text(b.text, pad.padding(top = 10.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        is Block.Quote -> Text(b.text, pad, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        is Block.Heading -> Text(b.text, pad.padding(top = 10.dp), style = rs.apply(MaterialTheme.typography.titleLarge, body = false), fontWeight = FontWeight.Bold)
+        is Block.Quote -> Text(b.text, pad, style = rs.apply(MaterialTheme.typography.titleMedium), color = MaterialTheme.colorScheme.primary)
         is Block.Image -> AsyncImage(b.url, b.caption, Modifier.fillMaxWidth().padding(vertical = 8.dp), contentScale = ContentScale.FillWidth)
         is Block.Embed -> if (b.url.startsWith("https://www.instagram.com/")) InstagramEmbed(b.url) else InlineEmbed(b.url)
         is Block.Video -> VideoBlockView(b, LocalPageUrl.current)
@@ -363,6 +406,81 @@ private fun LivePage(s: Story, posts: List<LivePost>?, loadLive: (Story) -> Unit
                     }
                 }
             }
+        }
+    }
+}
+
+/** What Listen reads for a story: headline, then the article text (or the summary when there is no text). */
+internal fun spokenText(s: Story, blocks: List<Block>?): List<String> {
+    val body = blocks.orEmpty().mapNotNull { b ->
+        when (b) {
+            is Block.Paragraph -> b.text
+            is Block.Heading -> b.text
+            is Block.Quote -> b.text
+            else -> null
+        }
+    }
+    return listOf(s.title) + body.ifEmpty { listOf(s.summary) }.filter { it.isNotBlank() }
+}
+
+/**
+ * Reads text aloud with the phone's own text-to-speech engine (nothing is sent anywhere). The engine starts up on first use;
+ * text asked for before it is ready is spoken once it is. Long articles are sent in pieces the engine accepts.
+ */
+private class Speaker(ctx: Context) {
+    var speaking by mutableStateOf(false)
+        private set
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private var ready = false
+    private var pending: List<String>? = null
+    private val tts: TextToSpeech = TextToSpeech(ctx.applicationContext) { status ->
+        main.post {
+            ready = status == TextToSpeech.SUCCESS
+            val p = pending; pending = null
+            if (p != null) { if (ready) start(p) else speaking = false }
+        }
+    }
+
+    init {
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) { if (utteranceId == LAST) main.post { speaking = false } }
+            override fun onError(utteranceId: String?) { main.post { speaking = false } }
+        })
+    }
+
+    fun speak(parts: List<String>) {
+        speaking = true
+        if (ready) start(parts) else pending = parts
+    }
+
+    private fun start(parts: List<String>) {
+        tts.stop()
+        val chunks = chunks(parts, TextToSpeech.getMaxSpeechInputLength() - 100)
+        if (chunks.isEmpty()) { speaking = false; return }
+        chunks.forEachIndexed { i, c ->
+            tts.speak(c, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, if (i == chunks.lastIndex) LAST else "part$i")
+        }
+    }
+
+    fun stop() { pending = null; if (ready) tts.stop(); speaking = false }
+
+    fun shutdown() { runCatching { tts.stop(); tts.shutdown() } }
+
+    companion object {
+        private const val LAST = "last"
+
+        /** Joins paragraphs into pieces of at most [max] characters, splitting a too-long paragraph at sentence ends. */
+        fun chunks(parts: List<String>, max: Int): List<String> {
+            val out = ArrayList<String>()
+            val cur = StringBuilder()
+            fun flush() { if (cur.isNotBlank()) out += cur.toString().trim(); cur.clear() }
+            for (p in parts.flatMap { para -> if (para.length <= max) listOf(para) else para.split(Regex("(?<=[.!?])\\s+")).flatMap { it.chunked(max) } }) {
+                if (cur.length + p.length + 2 > max) flush()
+                cur.append(p).append("\n\n")
+            }
+            flush()
+            return out
         }
     }
 }

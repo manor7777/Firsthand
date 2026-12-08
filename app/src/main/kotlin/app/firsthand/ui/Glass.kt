@@ -20,6 +20,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.layout.onPlaced
@@ -69,20 +71,30 @@ fun Modifier.glass(hz: HazeState, shape: Shape = CircleShape): Modifier {
         .then(if (Build.VERSION.SDK_INT >= 33) Modifier.lensHighlight() else Modifier)
 }
 
+/** How far the blur band runs on past the header before it has faded out completely. */
+val ScrimFade = 24.dp
+
 /**
  * A band of heavy frosted blur along the top or bottom edge, faded out towards the content, so stories scrolling under the
- * header buttons or the dock dissolve into a soft blur instead of showing sharp text beside them. The caller sets the height.
+ * header buttons or the dock dissolve into a soft blur instead of showing sharp text beside them. The caller sets the height:
+ * the header's full height plus [fade]. The band is fully blurred everywhere except its last [fade], so the header's buttons
+ * always sit wholly inside the blur. (A fade sized as a share of the height used to start halfway down the chips.)
  */
 @Composable
-fun EdgeScrim(hz: HazeState, atTop: Boolean, modifier: Modifier = Modifier) {
+fun EdgeScrim(hz: HazeState, atTop: Boolean, modifier: Modifier = Modifier, fade: androidx.compose.ui.unit.Dp = ScrimFade) {
     val surface = MaterialTheme.colorScheme.surface
-    // Opaque mask where the glass should show, transparent where it fades into the page.
-    val mask = if (atTop) Brush.verticalGradient(0f to Color.Black, 0.8f to Color.Black, 1f to Color.Transparent)
-    else Brush.verticalGradient(0f to Color.Transparent, 0.2f to Color.Black, 1f to Color.Black)
+    val fadePx = with(androidx.compose.ui.platform.LocalDensity.current) { fade.toPx() }
     Box(
         modifier.fillMaxWidth()
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent { drawContent(); drawRect(mask, blendMode = BlendMode.DstIn) }
+            .drawWithContent {
+                drawContent()
+                // Opaque mask where the glass should show, transparent where it fades into the page.
+                val f = if (size.height > 0f) (fadePx / size.height).coerceIn(0f, 1f) else 0f
+                val mask = if (atTop) Brush.verticalGradient(0f to Color.Black, (1f - f) to Color.Black, 1f to Color.Transparent)
+                else Brush.verticalGradient(0f to Color.Transparent, f to Color.Black, 1f to Color.Black)
+                drawRect(mask, blendMode = BlendMode.DstIn)
+            }
             .hazeChild(
                 state = hz, shape = RectangleShape,
                 style = HazeStyle(backgroundColor = surface, tint = HazeTint(surface.copy(alpha = 0.55f)), blurRadius = 32.dp),
@@ -226,6 +238,34 @@ fun Modifier.tapHaptics(view: android.view.View): Modifier = this.pointerInput(v
             if (event.changes.any { it.changedToUpIgnoreConsumed() && it.isConsumed }) handled = true
         } while (event.changes.any { it.pressed })
         if (handled) view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+    }
+}
+
+/**
+ * A top-level page whose header (title row, chips) floats over its list in a frosted band, like For you. The header is measured,
+ * so the blur always covers all of it (with or without chips, at any font size) and the list starts just below it. [content]
+ * gets the header's height to use as the list's top padding.
+ */
+@Composable
+fun GlassHeaderPage(
+    hz: HazeState,
+    header: @Composable ColumnScope.() -> Unit,
+    /** Drawn over everything, header included (e.g. a "New stories" pill just below the header). */
+    overlay: @Composable BoxScope.(headerHeight: androidx.compose.ui.unit.Dp) -> Unit = {},
+    content: @Composable (headerHeight: androidx.compose.ui.unit.Dp) -> Unit,
+) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    var headerPx by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val headerH = if (headerPx > 0) with(density) { headerPx.toDp() } else status + 64.dp
+    Box(Modifier.fillMaxSize()) {
+        content(headerH)
+        EdgeScrim(hz, atTop = true, Modifier.align(Alignment.TopCenter).height(headerH + ScrimFade))
+        Column(
+            Modifier.fillMaxWidth().onSizeChanged { headerPx = it.height }.padding(top = status + 4.dp).padding(bottom = 4.dp),
+            content = header,
+        )
+        overlay(headerH)
     }
 }
 

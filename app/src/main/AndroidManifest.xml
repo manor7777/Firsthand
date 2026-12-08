@@ -11,6 +11,10 @@
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
         </intent>
+        <!-- "Listen" in the reader uses the phone's own text-to-speech engine. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
     <application
         android:name=".FirsthandApp"
@@ -702,6 +706,13 @@
             </intent-filter>
         </activity-alias>
         <!-- link-aliases:end -->
+        <!-- Home screen widget: the top of For you. -->
+        <receiver android:name=".widget.StoriesWidget" android:exported="true" android:label="Firsthand stories">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
+        </receiver>
         <receiver android:name=".notify.AlertReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

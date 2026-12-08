@@ -31,6 +31,14 @@ import app.firsthand.data.Categories
 import app.firsthand.data.NewsGroups
 import app.firsthand.data.Source
 import app.firsthand.data.Story
+import app.firsthand.data.ReadingTime
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.ui.draw.alpha
+import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
@@ -41,10 +49,23 @@ private fun ago(ms: Long): String {
     return if (m < 60) "$m min ago" else if (m < 1440) "${m / 60} h ago" else "${m / 1440} d ago"
 }
 
+/** Addresses of stories opened in the reader: their cards are dimmed. */
+val LocalReadUrls = compositionLocalOf<Set<String>> { emptySet() }
+/** Other publishers' versions of each story, by address (see StoryClusters). */
+val LocalAlsoCovered = compositionLocalOf<Map<String, List<Story>>> { emptyMap() }
+/** Reading time in minutes of articles already loaded, by address. */
+val LocalReadingTimes = compositionLocalOf<Map<String, Int>> { emptyMap() }
+/** Opens the reader on a list of stories at an index (used by "Also: ..." on a card). */
+val LocalOpenStories = compositionLocalOf<(List<Story>, Int) -> Unit> { { _, _ -> } }
+
 @Composable
 fun StoryCard(s: Story, big: Boolean, rank: Int? = null, onClick: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
-    Card(onClick = onClick, shape = shape, modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+    val read = s.url in LocalReadUrls.current
+    Card(
+        onClick = onClick, shape = shape, modifier = Modifier.fillMaxWidth().alpha(if (read) 0.6f else 1f),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
         if (big) {
             Column {
                 s.imageUrl?.let { AsyncImage(it, null, Modifier.fillMaxWidth().height(180.dp), contentScale = ContentScale.Crop) }
@@ -65,6 +86,9 @@ val LocalShowSource = compositionLocalOf { false }
 
 @Composable
 private fun Titles(s: Story, style: androidx.compose.ui.text.TextStyle) {
+    val fromHtml = remember(s.url) { s.contentHtml?.let(ReadingTime::ofHtml) }
+    val minutes = LocalReadingTimes.current[s.url] ?: fromHtml
+    val also = LocalAlsoCovered.current[s.url].orEmpty()
     Text(s.title, style = style, fontWeight = FontWeight.SemiBold, maxLines = 4, overflow = TextOverflow.Ellipsis)
     Spacer(Modifier.height(6.dp))
     // Pills say what and who: BREAKING / LIVE when flagged, then the source on every story ("BBC News", "Mirror"),
@@ -73,10 +97,19 @@ private fun Titles(s: Story, style: androidx.compose.ui.text.TextStyle) {
         if (s.breaking) Pill("BREAKING", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
         if (s.isLive) Pill("LIVE", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
         if (LocalShowSource.current) Pill(s.sourceName, MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
-        val rest = listOf(s.sectionName, ago(s.publishedMillis)).filter { it.isNotEmpty() }.joinToString(" · ")
+        val rest = listOf(s.sectionName, ago(s.publishedMillis), minutes?.let(ReadingTime::label).orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
         if (rest.isNotEmpty()) Text(
             rest, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
+    // The same story from other publishers: tap to read their versions (swipe between them in the reader).
+    if (also.isNotEmpty()) {
+        val open = LocalOpenStories.current
+        val names = also.take(3).joinToString(", ") { it.sourceName } + if (also.size > 3) " +${also.size - 3}" else ""
+        Text(
+            "Also: $names", Modifier.padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).clickable { open(listOf(s) + also, 1) }.padding(vertical = 2.dp),
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -106,12 +139,17 @@ fun HomeScreen(
     refreshing: Boolean, onRefresh: () -> Unit, onOpen: (List<Story>, Int) -> Unit,
     /** The "From everywhere" selection (empty unless Everywhere is switched on). */
     everywhere: List<Story> = emptyList(),
+    /** The page title: "For you", or "Everywhere" when the home page is built from publishers worldwide. */
+    title: String = "For you",
+    /** True on the Everywhere home page (only changes what an empty page says). */
+    everywhereHome: Boolean = false,
+    hideRead: Boolean = false, onHideRead: (Boolean) -> Unit = {},
+    /** Swiping a card away hides it from For you (null: cards can't be swiped). */
+    onDismiss: ((Story) -> Unit)? = null,
     onSettings: () -> Unit,
 ) {
-    val headerH = 117.dp // title row and the chip row (the same height as My News, so the first section label sits at the same height on every tab)
     val view = LocalView.current
     val state = rememberPullToRefreshState()
-    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     LaunchedEffect(state.distanceFraction >= 1f) { if (state.distanceFraction >= 1f) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
 
     // Filter chips under the title, like My News: Breaking and Most read (BBC News), then the topics found in For you (shared category names).
@@ -127,71 +165,138 @@ fun HomeScreen(
     val sel = picked?.takeIf { it in chips }
     val breakingOnly = sel == CHIP_BREAKING
     val mostOnly = sel == CHIP_MOST_READ
-    val breakingShown = when { breakingOnly -> breaking.take(10); sel == null && hasBreaking -> breaking.take(3); else -> emptyList() }
-    val mostShown = if (mostOnly) mostRead.take(10) else emptyList()
-    val mix = if (sel == null) forYou.filter { f -> breakingShown.none { it.url == f.url } } else if (breakingOnly || mostOnly) emptyList() else forYou.filter { topicOf(it) == sel }
-    val everywhereShown = if (sel == null) everywhere.filter { e -> forYou.none { it.url == e.url } && breakingShown.none { it.url == e.url } }.take(6) else emptyList()
+    val breakingShown = when { breakingOnly -> breaking.take(10); sel == null && hasBreaking -> breaking.take(3); else -> emptyList() }.distinctBy { it.url }
+    val mostShown = (if (mostOnly) mostRead.take(10) else emptyList()).distinctBy { it.url }
+    val mix = (if (sel == null) forYou.filter { f -> breakingShown.none { it.url == f.url } } else if (breakingOnly || mostOnly) emptyList() else forYou.filter { topicOf(it) == sel }).distinctBy { it.url }
+    val everywhereShown = (if (sel == null) everywhere.filter { e -> forYou.none { it.url == e.url } && breakingShown.none { it.url == e.url } }.take(6) else emptyList()).distinctBy { it.url }
     val flat = breakingShown + mostShown + mix + everywhereShown
 
-    Box(Modifier.fillMaxSize()) {
+    // New stories: items are keyed, so a refresh that adds stories above doesn't move what you are reading. When the top story
+    // changes while you are scrolled down, a pill offers to jump up to the new ones.
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val topUrl = flat.firstOrNull()?.url
+    var seenTop by remember { mutableStateOf(topUrl) }
+    var newPill by remember { mutableStateOf(false) }
+    LaunchedEffect(topUrl) {
+        if (topUrl != null && seenTop != null && topUrl != seenTop && listState.firstVisibleItemIndex > 1) newPill = true
+        seenTop = topUrl
+    }
+    val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
+    LaunchedEffect(atTop) { if (atTop) newPill = false }
+
+    GlassHeaderPage(
+        hz,
+        header = {
+            PageHeaderRow(title, Modifier.padding(horizontal = 12.dp)) {
+                HideReadButton(hideRead, onHideRead)
+                IconButton(onSettings) { Icon(Icons.Filled.Settings, "Settings") }
+            }
+            if (chips.isNotEmpty()) ChipRow(hz, listOf("All") + chips, if (sel == null) 0 else 1 + chips.indexOf(sel), { i -> picked = if (i == 0) null else chips[i - 1] })
+        },
+        overlay = { headerH ->
+            if (newPill) Box(Modifier.fillMaxWidth().padding(top = headerH + 8.dp), contentAlignment = Alignment.TopCenter) {
+                Box(
+                    Modifier.glass(hz).tap { newPill = false; scope.launch { listState.animateScrollToItem(0) } }.padding(horizontal = 16.dp, vertical = 8.dp),
+                ) { Text("\u2191 New stories", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold) }
+            }
+        },
+    ) { headerH ->
         PullToRefreshBox(
             isRefreshing = refreshing, onRefresh = onRefresh, state = state, modifier = Modifier.fillMaxSize().haze(hz),
             indicator = {
-                PullToRefreshDefaults.Indicator(state, refreshing, Modifier.align(Alignment.TopCenter).padding(top = top + 110.dp))
+                PullToRefreshDefaults.Indicator(state, refreshing, Modifier.align(Alignment.TopCenter).padding(top = headerH))
             },
         ) {
             LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = top + headerH, bottom = 110.dp),
+                Modifier.fillMaxSize(), state = listState,
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = headerH + 4.dp, bottom = 110.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (breakingShown.isNotEmpty()) {
-                    item { SectionLabel("Breaking now") }
-                    itemsIndexed(breakingShown) { i, s -> StoryCard(s, big = i == 0) { onOpen(flat, i) } }
+                    item(key = "h-breaking") { SectionLabel("Breaking now") }
+                    itemsIndexed(breakingShown, key = { _, s -> "b-${s.url}" }) { i, s -> SwipeAway(s, onDismiss) { StoryCard(s, big = i == 0) { onOpen(flat, i) } } }
                 }
                 if (mostShown.isNotEmpty()) {
-                    item { SectionLabel("Most read") }
-                    itemsIndexed(mostShown) { i, s -> StoryCard(s, false, rank = i + 1) { onOpen(flat, i) } }
+                    item(key = "h-most") { SectionLabel("Most read") }
+                    itemsIndexed(mostShown, key = { _, s -> "m-${s.url}" }) { i, s -> SwipeAway(s, onDismiss) { StoryCard(s, false, rank = i + 1) { onOpen(flat, i) } } }
                 }
                 if (!breakingOnly && !mostOnly) {
-                    item { SectionLabel("Top for you") }
-                    if (forYou.isEmpty()) item {
+                    item(key = "h-mix") { SectionLabel("Top for you") }
+                    if (forYou.isEmpty()) item(key = "empty") {
                         Text(
-                            if (bbcOn) "Follow topics in My News and they will appear here."
-                            else "Nothing to show yet. Add sources (BBC News, local papers, national titles) in Settings > News sources, then follow their sections in My News.",
+                            when {
+                                everywhereHome && refreshing -> "Loading stories from publishers everywhere\u2026"
+                                everywhereHome -> "Everywhere builds this page from what you follow. Follow some topics or keywords in My News."
+                                bbcOn -> "Follow topics in My News and they will appear here."
+                                else -> "Nothing to show yet. Add sources (BBC News, local papers, national titles) in Settings > News sources, then follow their sections in My News."
+                            },
                             Modifier.padding(4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    itemsIndexed(mix) { i, s -> StoryCard(s, big = i == 0 && breakingShown.isEmpty()) { onOpen(flat, breakingShown.size + i) } }
+                    itemsIndexed(mix, key = { _, s -> "f-${s.url}" }) { i, s ->
+                        SwipeAway(s, onDismiss) { StoryCard(s, big = i == 0 && breakingShown.isEmpty()) { onOpen(flat, breakingShown.size + i) } }
+                    }
                     if (everywhereShown.isNotEmpty()) {
-                        item { SectionLabel("From everywhere") }
-                        itemsIndexed(everywhereShown) { i, s -> StoryCard(s, false) { onOpen(flat, breakingShown.size + mix.size + i) } }
+                        item(key = "h-everywhere") { SectionLabel("From everywhere") }
+                        itemsIndexed(everywhereShown, key = { _, s -> "e-${s.url}" }) { i, s ->
+                            SwipeAway(s, onDismiss) { StoryCard(s, false) { onOpen(flat, breakingShown.size + mix.size + i) } }
+                        }
                     }
                 }
             }
         }
-        EdgeScrim(hz, atTop = true, Modifier.align(Alignment.TopCenter).height(top + headerH))
-        Column(Modifier.fillMaxWidth().padding(top = top + 4.dp)) {
-            PageHeaderRow("For you", Modifier.padding(horizontal = 12.dp)) { IconButton(onSettings) { Icon(Icons.Filled.Settings, "Settings") } }
-            if (chips.isNotEmpty()) ChipRow(hz, listOf("All") + chips, if (sel == null) 0 else 1 + chips.indexOf(sel), { i -> picked = if (i == 0) null else chips[i - 1] })
-        }
     }
+}
+
+/** Eye button in a page header: hide stories you have already read (they go at the next refresh), or show them again. */
+@Composable
+private fun HideReadButton(hideRead: Boolean, onHideRead: (Boolean) -> Unit) {
+    IconButton({ onHideRead(!hideRead) }) {
+        Icon(
+            if (hideRead) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+            if (hideRead) "Show read stories" else "Hide read stories",
+            tint = if (hideRead) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+        )
+    }
+}
+
+/** Swipe a card left or right to hide that story from For you (Undo appears above the bar). Plain card when [onDismiss] is null. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeAway(s: Story, onDismiss: ((Story) -> Unit)?, content: @Composable () -> Unit) {
+    if (onDismiss == null) { content(); return }
+    var done by remember { mutableStateOf(false) }
+    val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
+        if (v != SwipeToDismissBoxValue.Settled && !done) { done = true; onDismiss(s) }
+        v != SwipeToDismissBoxValue.Settled
+    })
+    SwipeToDismissBox(
+        state,
+        backgroundContent = {
+            val toStart = state.dismissDirection == SwipeToDismissBoxValue.EndToStart
+            Box(
+                Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 24.dp),
+                contentAlignment = if (toStart) Alignment.CenterEnd else Alignment.CenterStart,
+            ) { Text("Hide", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        },
+    ) { content() }
 }
 
 /** Favourites: stories saved with the heart in the reader, newest saved first. The heart on a card takes it off the list. */
 @Composable
 fun FavoritesScreen(hz: HazeState, stories: List<Story>, onOpen: (List<Story>, Int) -> Unit, onUnfavorite: (Story) -> Unit, onSettings: () -> Unit) {
-    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    Column(Modifier.fillMaxSize()) {
-        PageHeaderRow("Favourites", Modifier.padding(horizontal = 12.dp).padding(top = top + 4.dp)) { IconButton(onSettings) { Icon(Icons.Filled.Settings, "Settings") } }
+    GlassHeaderPage(hz, header = {
+        PageHeaderRow("Favourites", Modifier.padding(horizontal = 12.dp)) { IconButton(onSettings) { Icon(Icons.Filled.Settings, "Settings") } }
+    }) { headerH ->
         LazyColumn(
             Modifier.fillMaxSize().haze(hz),
-            contentPadding = PaddingValues(14.dp, 8.dp, 14.dp, 110.dp),
+            contentPadding = PaddingValues(14.dp, headerH + 4.dp, 14.dp, 110.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (stories.isEmpty()) item {
                 Text(
-                    "Nothing saved yet. Tap the heart at the top of any article to keep it here.",
+                    "Nothing saved yet. Tap the heart at the top of any article to keep it here. Saved stories open even when you're offline.",
                     Modifier.padding(4.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -328,6 +433,7 @@ fun MyNewsScreen(
     hz: HazeState, selected: List<String>, topics: Map<String, List<Story>>, sources: List<Source>, bbcOn: Boolean,
     onChange: (List<String>) -> Unit, onOpen: (List<Story>, Int) -> Unit,
     everywhereOn: Boolean = false,
+    hideRead: Boolean = false, onHideRead: (Boolean) -> Unit = {},
     onSettings: () -> Unit,
 ) {
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -336,19 +442,21 @@ fun MyNewsScreen(
         MyNewsEditor(hz, selected, sources, bbcOn, onChange, everywhereOn) { editing = false }
         return
     }
-    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     // Follows in the same shared category (BBC Tech + Sky Technology) are one group, merged newest first.
     val groups = remember(selected, topics) { NewsGroups.build(selected, topics) }
     val active = groups.firstOrNull { it.key == filter }
-    Column(Modifier.fillMaxSize()) {
-        PageHeaderRow("My News", Modifier.padding(horizontal = 12.dp).padding(top = top + 4.dp)) {
+    // The header floats over the list in the same frosted band as For you, so the chips' glass has stories to blur.
+    GlassHeaderPage(hz, header = {
+        PageHeaderRow("My News", Modifier.padding(horizontal = 12.dp)) {
+            HideReadButton(hideRead, onHideRead)
             IconButton({ editing = true }) { Icon(Icons.Filled.Edit, "Edit My News") }
             IconButton(onSettings) { Icon(Icons.Filled.Settings, "Settings") }
         }
         ChipRow(hz, listOf("All") + groups.map { it.title }, if (active == null) 0 else 1 + groups.indexOfFirst { it.key == active.key }, { i -> filter = if (i == 0) null else groups[i - 1].key })
+    }) { headerH ->
         LazyColumn(
             Modifier.fillMaxSize().haze(hz),
-            contentPadding = PaddingValues(14.dp, 8.dp, 14.dp, 110.dp),
+            contentPadding = PaddingValues(14.dp, headerH + 4.dp, 14.dp, 110.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val shown = if (active != null) listOf(active) else groups

@@ -5,6 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.firsthand.data.*
 import app.firsthand.notify.Alerts
+import app.firsthand.notify.Digest
+import app.firsthand.widget.StoriesWidget
 import app.firsthand.platform.SourceLinks
 import app.firsthand.update.UpdateChecker
 import kotlinx.coroutines.async
@@ -40,6 +42,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             prefs.setEverywhereEnabled(v)
             if (!v) {
                 _everywhereHome.value = emptyList()
+                _ewFeed.value = emptyMap(); ewKeys = emptyList()
                 _byCat.update { it.filterKeys { k -> !Categories.isEverywhere(k) } }
                 _searchHits.value = "" to emptyList()
             }
@@ -61,7 +64,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Saved stories (hearts), newest first, as stored; [favorites] is the same list behind blocking. */
     private val favoritesStored = prefs.favorites.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val favoriteUrls: StateFlow<Set<String>> = favoritesStored.map { l -> l.map { it.url }.toSet() }.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
-    fun toggleFavorite(s: Story) { viewModelScope.launch { prefs.setFavorites(Favorites.toggle(favoritesStored.value, s)) } }
+    /** Saves or unsaves a story. A saved story's page is kept in app storage so it opens offline. */
+    fun toggleFavorite(s: Story) {
+        viewModelScope.launch {
+            val now = prefs.updateFavorites { Favorites.toggle(it, s) }
+            if (now.any { it.url == s.url }) repo.keepOffline(s) else repo.dropOffline(s.url)
+        }
+    }
     fun resetBarOrder() { viewModelScope.launch { prefs.setBarOrder(BarOrder.default) } }
     /** Starts true (hidden) so the tip doesn't flash before the saved value loads. */
     val barTipSeen = prefs.barTipSeen.stateIn(viewModelScope, SharingStarted.Eagerly, true)
@@ -74,9 +83,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Adds a catalogue publisher and follows its front page so it shows up in My News straight away. */
     fun addSource(s: Source) {
         viewModelScope.launch {
-            prefs.setSources((sourceEntries.value + Sources.presetEntry(s)).distinct())
+            prefs.updateSources { (it + Sources.presetEntry(s)).distinct() }
             val f = s.follow(s.frontPage)
-            if (f !in follows.value) prefs.set(follows.value + f)
+            prefs.updateCategories { if (f in it) it else it + f }
         }
     }
 
@@ -92,9 +101,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val n = name.ifBlank { feed.title ?: java.net.URI(u).host }.replace(Regex("\\s+"), " ").trim().take(80)
             val src = Sources.resolve(Sources.customEntry(u, n))
             if (src == null) { done("Couldn't add that feed."); return@launch }
-            prefs.setSources((sourceEntries.value + Sources.customEntry(u, n)).distinct())
+            prefs.updateSources { (it + Sources.customEntry(u, n)).distinct() }
             val f = src.follow(src.frontPage)
-            if (f !in follows.value) prefs.set(follows.value + f)
+            prefs.updateCategories { if (f in it) it else it + f }
             done("Added ${src.name}.")
         }
     }
@@ -102,8 +111,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Removes a source and stops following any of its sections. */
     fun removeSource(s: Source) {
         viewModelScope.launch {
-            prefs.setSources(sourceEntries.value.filter { e -> Sources.resolve(e)?.id != s.id })
-            prefs.set(follows.value.filterNot { s.owns(it) })
+            prefs.updateSources { l -> l.filter { e -> Sources.resolve(e)?.id != s.id } }
+            prefs.updateCategories { l -> l.filterNot { s.owns(it) } }
         }
     }
 
@@ -127,40 +136,118 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, Hide(emptySet(), emptyList(), emptySet()))
     private fun List<Story>.visible(h: Hide) = if (h.isEmpty) this else filterNot { h.hides(it) }
 
+    // ---- Read stories, swiped-away stories, reader text, digest and the home page mode ----
+
+    /** Stories opened in the reader: their cards are dimmed. */
+    val readUrls: StateFlow<Set<String>> = prefs.readUrls.map { it.toSet() }.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+    val hideRead = prefs.hideRead.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    /**
+     * What "Hide read" hides: the stories read as of the last refresh (or when it was switched on). Taking a snapshot means a
+     * story you have just opened doesn't vanish from under you when you go back; it is gone after the next refresh.
+     */
+    private val _readSnapshot = MutableStateFlow<Set<String>>(emptySet())
+    private val readSkip: StateFlow<Set<String>> = combine(hideRead, _readSnapshot) { on, snap -> if (on) snap else emptySet() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+    fun setHideRead(v: Boolean) {
+        _readSnapshot.value = readUrls.value
+        viewModelScope.launch { prefs.setHideRead(v) }
+    }
+    fun markRead(s: Story) { if (s.url !in readUrls.value && s.url.startsWith("http")) viewModelScope.launch { prefs.addRead(s.url) } }
+
+    /** Stories swiped away from For you, and the last one (for Undo). */
+    private val dismissed: StateFlow<Set<String>> = prefs.dismissedUrls.map { it.toSet() }.stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+    val lastDismissed = MutableStateFlow<Story?>(null)
+    fun dismiss(s: Story) { lastDismissed.value = s; viewModelScope.launch { prefs.addDismissed(s.url) } }
+    fun undoDismiss() {
+        val s = lastDismissed.value ?: return
+        lastDismissed.value = null
+        viewModelScope.launch { prefs.removeDismissed(s.url) }
+    }
+
+    /** Reader text: size and line spacing (percent) and serif or sans. */
+    val readerScale = prefs.readerScale.stateIn(viewModelScope, SharingStarted.Eagerly, 100)
+    val readerSpacing = prefs.readerSpacing.stateIn(viewModelScope, SharingStarted.Eagerly, 120)
+    val readerSerif = prefs.readerSerif.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    fun setReader(scale: Int, spacing: Int, serif: Boolean) { viewModelScope.launch { prefs.setReader(scale, spacing, serif) } }
+
+    /** Daily digest: one notification a day with the top stories from your follows. */
+    val digestEnabled = prefs.digestEnabled.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val digestHour = prefs.digestHour.stateIn(viewModelScope, SharingStarted.Eagerly, 8)
+    fun setDigest(enabled: Boolean, hour: Int) {
+        viewModelScope.launch { prefs.setDigest(enabled, hour); Digest.schedule(getApplication(), enabled, hour) }
+    }
+    fun sendTestDigest() { viewModelScope.launch { Digest.post(getApplication(), forYou.value.take(Digest.COUNT), test = true) } }
+
+    /** What For you is built from: your sources (default) or Everywhere, by your follows. */
+    val homeMode = prefs.homeMode.stateIn(viewModelScope, SharingStarted.Eagerly, Prefs.HOME_SOURCES)
+    fun setHomeMode(v: String) {
+        viewModelScope.launch { prefs.setHomeMode(v); loadEverywhereFeed(mode = v) }
+    }
+    /** The Everywhere home page's rows: chip label to stories, in follow order. */
+    private val _ewFeed = MutableStateFlow<Map<String, List<Story>>>(emptyMap())
+    private val _ewLoading = MutableStateFlow(false)
+    private var ewJob: kotlinx.coroutines.Job? = null
+    private var ewKeys: List<String> = emptyList()
+
+    /**
+     * Loads the Everywhere home page: one Google News section or search per follow (see EverywhereHome). Rows arrive one by one
+     * (the requests are spaced out), so the page fills in as they come. Does nothing unless Everywhere is on and chosen as home.
+     */
+    private fun loadEverywhereFeed(mode: String = homeMode.value, on: Boolean = everywhereOn.value, force: Boolean = true) {
+        if (mode != Prefs.HOME_EVERYWHERE || !on) return
+        val queries = EverywhereHome.queries(categories.value)
+        val keys = queries.map { it.key }
+        if (!force && keys == ewKeys && _ewFeed.value.isNotEmpty()) return
+        ewKeys = keys
+        ewJob?.cancel()
+        ewJob = viewModelScope.launch {
+            _ewLoading.value = true
+            try {
+                for (q in queries) {
+                    val rows = repo.everywhereRow(q)
+                    if (rows.isNotEmpty() || q.label !in _ewFeed.value) _ewFeed.update { it + (q.label to rows) }
+                    resolveGoogle(rows)
+                }
+                val labels = queries.map { it.label }.toSet()
+                _ewFeed.update { m -> m.filterKeys { it in labels } }
+            } finally { _ewLoading.value = false }
+        }
+    }
+
     /** Adds a blocked keyword. Returns a message if it can't be added, else null. */
     fun addBlockedTerm(raw: String, scope: BlockScope): String? {
         val term = Blocking.clean(raw) ?: return "Enter 2 to 60 characters, with at least one letter or number, and no | symbol."
         val rule = BlockRule(term, scope)
         if (rule in blockedRules.value) return "You've already blocked that."
-        viewModelScope.launch { prefs.setBlockedTerms(blockedTerms.value + rule.line) }
+        viewModelScope.launch { prefs.updateBlockedTerms { l -> if (Blocking.parseAll(l).contains(rule)) l else l + rule.line } }
         return null
     }
     fun removeBlockedTerm(line: String) {
         val gone = Blocking.parse(line)
-        viewModelScope.launch { prefs.setBlockedTerms(blockedTerms.value.filterNot { Blocking.parse(it) == gone }) }
+        viewModelScope.launch { prefs.updateBlockedTerms { l -> l.filterNot { Blocking.parse(it) == gone } } }
     }
 
     /** Adds a blocked publisher (by name or website). Returns a message if it can't be added, else null. */
     fun addBlockedPublisher(raw: String): String? {
         val name = BlockedPublishers.clean(raw) ?: return "Enter a publisher's name or website, e.g. Sky News or dailymail.co.uk."
         if (blockedPublishers.value.any { BlockedPublishers.key(it) == BlockedPublishers.key(name) }) return "You've already blocked that."
-        viewModelScope.launch { prefs.setBlockedPublishers(blockedPublishers.value + name) }
+        viewModelScope.launch { prefs.updateBlockedPublishers { l -> if (l.any { BlockedPublishers.key(it) == BlockedPublishers.key(name) }) l else l + name } }
         return null
     }
     fun removeBlockedPublisher(name: String) {
-        viewModelScope.launch { prefs.setBlockedPublishers(blockedPublishers.value.filterNot { BlockedPublishers.key(it) == BlockedPublishers.key(name) }) }
+        viewModelScope.launch { prefs.updateBlockedPublishers { l -> l.filterNot { BlockedPublishers.key(it) == BlockedPublishers.key(name) } } }
     }
 
     fun isBlocked(name: String) = blockedAuthors.value.any { Author.key(it) == Author.key(name) }
     fun blockAuthor(name: String) {
         viewModelScope.launch {
-            prefs.setBlockedAuthors((blockedAuthors.value + name.trim()).distinctBy { Author.key(it) })
+            prefs.updateBlockedAuthors { l -> (l + name.trim()).distinctBy { Author.key(it) } }
             val drop = setOf(Categories.authorFollow(name), Categories.xauthorFollow(name))
-            if (follows.value.any { it in drop }) prefs.set(follows.value - drop) // blocking someone also unfollows them
+            prefs.updateCategories { l -> if (l.any { it in drop }) l - drop else l } // blocking someone also unfollows them
         }
     }
     fun unblockAuthor(name: String) {
-        viewModelScope.launch { prefs.setBlockedAuthors(blockedAuthors.value.filterNot { Author.key(it) == Author.key(name) }) }
+        viewModelScope.launch { prefs.updateBlockedAuthors { l -> l.filterNot { Author.key(it) == Author.key(name) } } }
     }
 
     private var scanJob: kotlinx.coroutines.Job? = null
@@ -201,23 +288,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val quietEnd = prefs.quietEnd.stateIn(viewModelScope, SharingStarted.Eagerly, 7)
     fun setAlertBreaking(v: Boolean) { viewModelScope.launch { prefs.setAlertBreaking(v) } }
     fun toggleAlertSource(id: String) {
-        viewModelScope.launch { prefs.setAlertOffSources(alertOffSources.value.let { if (id in it) it - id else it + id }) }
+        viewModelScope.launch { prefs.updateAlertOffSources { if (id in it) it - id else it + id } }
     }
     fun toggleAlertCategory(cat: String) {
         if (cat !in Categories.sharedCategories) return
-        viewModelScope.launch { prefs.setAlertCategories(alertCategories.value.let { if (cat in it) it - cat else it + cat }) }
+        viewModelScope.launch { prefs.updateAlertCategories { if (cat in it) it - cat else it + cat } }
     }
     /** Adds a keyword alert (same matching as blocked keywords). Returns a message if it can't be added, else null. */
     fun addAlertKeyword(raw: String, scope: BlockScope): String? {
         val term = Blocking.clean(raw) ?: return "Enter 2 to 60 characters, with at least one letter or number, and no | symbol."
         val rule = BlockRule(term, scope)
         if (rule in Blocking.parseAll(alertKeywords.value)) return "You already have that alert."
-        viewModelScope.launch { prefs.setAlertKeywords(alertKeywords.value + rule.line) }
+        viewModelScope.launch { prefs.updateAlertKeywords { l -> if (Blocking.parseAll(l).contains(rule)) l else l + rule.line } }
         return null
     }
     fun removeAlertKeyword(line: String) {
         val gone = Blocking.parse(line)
-        viewModelScope.launch { prefs.setAlertKeywords(alertKeywords.value.filterNot { Blocking.parse(it) == gone }) }
+        viewModelScope.launch { prefs.updateAlertKeywords { l -> l.filterNot { Blocking.parse(it) == gone } } }
     }
     fun setQuiet(enabled: Boolean, start: Int = quietStart.value, end: Int = quietEnd.value) { viewModelScope.launch { prefs.setQuiet(enabled, start, end) } }
 
@@ -232,18 +319,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val barOrder: List<String> = emptyList(), val readAnySite: Boolean = true,
         val blockedPublishers: List<String> = emptyList(), val searchEverywhere: Boolean = false, val everywhere: Boolean = false,
         val favorites: List<Story> = emptyList(),
+        val hideRead: Boolean = false, val readerScale: Int = 100, val readerSpacing: Int = 120, val readerSerif: Boolean = false,
+        val digestEnabled: Boolean = false, val digestHour: Int = 8, val homeMode: String = Prefs.HOME_SOURCES,
     )
 
     fun exportJson(): String = kotlinx.serialization.json.Json { prettyPrint = true }
         .encodeToString(SettingsExport.serializer(), SettingsExport(1, follows.value, accent.value, themeMode.value, alertOnlyFollows.value, alertMode.value, alertInterval.value, blockedAuthors.value, sourceEntries.value, bbcEnabled.value, blockedTerms.value,
-            alertBreaking.value, alertOffSources.value, alertCategories.value, alertKeywords.value, quietEnabled.value, quietStart.value, quietEnd.value, barOrderStored.value, readAnySite.value, blockedPublishers.value, searchEverywhere.value, everywhereOn.value, favoritesStored.value))
+            alertBreaking.value, alertOffSources.value, alertCategories.value, alertKeywords.value, quietEnabled.value, quietStart.value, quietEnd.value, barOrderStored.value, readAnySite.value, blockedPublishers.value, searchEverywhere.value, everywhereOn.value, favoritesStored.value,
+            hideRead.value, readerScale.value, readerSpacing.value, readerSerif.value, digestEnabled.value, digestHour.value, homeMode.value))
 
     /** Validates then applies an exported settings file. Returns false if it isn't one. */
     fun importJson(text: String): Boolean = runCatching {
         val e = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(SettingsExport.serializer(), text)
         val follows = e.follows.map(Categories::normalize).filter(Categories::isValid).distinct()
         val accent = if (e.accent == "dynamic" || Regex("#[0-9A-Fa-f]{6}").matches(e.accent)) e.accent else "dynamic"
-        val theme = if (e.theme in setOf("system", "light", "dark")) e.theme else "system"
+        val theme = if (e.theme in setOf("system", "light", "dark", "black")) e.theme else "system"
         viewModelScope.launch {
             prefs.set(follows); prefs.setAccent(accent); prefs.setTheme(theme)
             prefs.setAlertOnlyFollows(e.alertOnlyFollows)
@@ -264,12 +354,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             prefs.setEverywhereEnabled(e.everywhere)
             prefs.setSources(e.sources.filter { Sources.resolve(it) != null }.distinct())
             prefs.setBlockedAuthors(e.blockedAuthors.map(String::trim).filter { it.length in 2..80 }.distinctBy { Author.key(it) })
+            prefs.setHideRead(e.hideRead)
+            prefs.setReader(e.readerScale, e.readerSpacing, e.readerSerif)
+            prefs.setDigest(e.digestEnabled, e.digestHour)
+            prefs.setHomeMode(e.homeMode)
+            // The imported interval and digest time only take effect once the background checks are re-armed with them.
+            Alerts.schedule(getApplication(), prefs.alertEnabled.first(), prefs.alertInterval.first())
+            Digest.schedule(getApplication(), prefs.digestEnabled.first(), prefs.digestHour.first())
         }
         true
     }.getOrDefault(false)
 
     private val _home = MutableStateFlow(HomeData(emptyList(), emptyList()))
-    val home: StateFlow<HomeData> = combine(_home, hidden) { h, hid -> HomeData(h.breaking.visible(hid), h.mostRead.visible(hid)) }
+    val home: StateFlow<HomeData> = combine(_home, hidden, dismissed, readSkip) { h, hid, gone, read ->
+        fun List<Story>.shown() = visible(hid).filter { it.url !in gone && it.url !in read }
+        HomeData(h.breaking.shown(), h.mostRead.shown())
+    }
         .stateIn(viewModelScope, SharingStarted.Eagerly, HomeData(emptyList(), emptyList()))
     private val _byCat = MutableStateFlow<Map<String, List<Story>>>(emptyMap())
     private val _top = MutableStateFlow<List<Story>>(emptyList())
@@ -345,6 +445,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _searchHits.update { (q, l) -> q to l.map { it.swap() } }
                 _everywhereHome.update { l -> l.map { it.swap() } }
                 _byCat.update { m -> m.mapValues { (k, l) -> if (Categories.isEverywhere(k)) l.map { it.swap() } else l } }
+                _ewFeed.update { m -> m.mapValues { (_, l) -> l.map { it.swap() } } }
             }
         }
     }
@@ -352,7 +453,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _everywhereHome = MutableStateFlow(emptyList<Story>())
     /** Home page "From everywhere": Google News top stories for your region, cached 15 minutes, with blocking applied. */
     val everywhereHome: StateFlow<List<Story>> by lazy {
-        combine(_everywhereHome, hidden) { l, h -> l.visible(h) }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        combine(_everywhereHome, hidden, dismissed, readSkip) { l, h, gone, read -> l.visible(h).filter { it.url !in gone && it.url !in read } }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     }
     private suspend fun loadEverywhereHome() {
         if (!everywhereOn.value) { _everywhereHome.value = emptyList(); return }
@@ -390,8 +492,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .onFailure { triedKeywords.remove(c) } // retry on the next refresh/launch
                 .getOrNull() ?: continue
             val f = Categories.topicFollow(t.id, t.name)
-            val cur = follows.value
-            if (c in cur) prefs.set(cur.map { if (it == c) f else it }.distinct())
+            prefs.updateCategories { cur -> if (c in cur) cur.map { if (it == c) f else it }.distinct() else cur }
         }
     }
 
@@ -450,10 +551,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** A story to open on screen, set when the app is launched from an alert or a BBC link. */
     val pendingOpen = MutableStateFlow<Story?>(null)
 
-    fun toggleFollow(f: String) { val c = categories.value; setCategories(if (f in c) c - f else c + f) }
+    fun toggleFollow(f: String) { viewModelScope.launch { prefs.updateCategories { c -> if (f in c) c - f else c + f } } }
+
+    private val hiddenAndRead = combine(hidden, readSkip) { h, r -> h to r }
 
     /** Stories per followed item, in the user's order. Keywords match across everything loaded. */
-    val topicStories: StateFlow<Map<String, List<Story>>> = combine(categories, _byCat, _home, _top, hidden) { cats, by, h, top, hid ->
+    val topicStories: StateFlow<Map<String, List<Story>>> = combine(categories, _byCat, _home, _top, hiddenAndRead) { cats, by, h, top, hr ->
+        val (hid, read) = hr
         val pool = (h.breaking + h.mostRead + top + by.values.flatten()).distinctBy { it.url }
         cats.associateWith { c ->
             if (Categories.isXAuthor(c)) writerStories(Categories.xauthorName(c), by.values.flatten()).visible(hid)
@@ -462,14 +566,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val k = c.removePrefix(Categories.KW).lowercase()
                 (by[c].orEmpty() + pool.filter { (it.title + " " + it.summary).lowercase().contains(k) }).distinctBy { it.url }.visible(hid)
             } else by[c].orEmpty().visible(hid)
-        }
+        }.mapValues { (_, l) -> if (read.isEmpty()) l else l.filter { it.url !in read } }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
-    /** "For you": round-robin mix across followed items, in the user's order. */
-    val forYou: StateFlow<List<Story>> = topicStories.map { m ->
-        val lists = m.values.toList()
-        buildList { for (i in 0 until 6) lists.forEach { l -> l.getOrNull(i)?.let(::add) } }.distinctBy { it.url }
+    /**
+     * Other publishers' versions of each story ("Also: Sky News, Guardian"), found across everything loaded. Worked out off the
+     * main thread: it compares every headline with the others that share a word.
+     */
+    val alsoCovered: StateFlow<Map<String, List<Story>>> = combine(_home, _byCat, _top, _ewFeed, hidden) { h, by, top, ew, hid ->
+        StoryClusters.alsoCovered((h.breaking + h.mostRead + top + by.values.flatten() + ew.values.flatten()).visible(hid))
+    }.flowOn(kotlinx.coroutines.Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /** "For you": round-robin mix across followed items, in the user's order, one card per news story, minus swiped-away ones. */
+    val forYou: StateFlow<List<Story>> = combine(topicStories, alsoCovered, dismissed) { m, also, gone ->
+        StoryClusters.dedupe(ForYouMix.mix(m.values.toList()), also).filter { it.url !in gone }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** For you on the Everywhere home page: a mix across the rows built from your follows. */
+    val everywhereForYou: StateFlow<List<Story>> = combine(_ewFeed, hiddenAndRead, alsoCovered, dismissed) { m, hr, also, gone ->
+        val (hid, read) = hr
+        StoryClusters.dedupe(ForYouMix.mix(m.values.map { it.visible(hid) }, perList = 8), also).filter { it.url !in gone && it.url !in read }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val everywhereLoading = _ewLoading.asStateFlow()
 
     /** The favourites page: saved stories, newest saved first, with blocking applied like every other list. */
     val favorites: StateFlow<List<Story>> = combine(favoritesStored, hidden) { l, h -> l.visible(h) }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -491,23 +609,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 resolveKeywords()
             }
         }
+        // "Hide read" starts from what had been read before this launch.
+        viewModelScope.launch { _readSnapshot.value = prefs.readUrls.first().toSet() }
         refresh()
         viewModelScope.launch { blockedAuthors.collect { scanBylines() } }
+        // The Everywhere home page follows the follow list: reload its rows when the queries change.
+        viewModelScope.launch { categories.collect { loadEverywhereFeed(force = false) } }
+        viewModelScope.launch { combine(homeMode, everywhereOn) { m, on -> m to on }.collect { (m, on) -> loadEverywhereFeed(m, on, force = false) } }
+        // Keep the home screen widget showing the top of For you.
+        viewModelScope.launch {
+            combine(homeMode, everywhereOn, forYou, everywhereForYou) { m, on, mine, ew -> if (m == Prefs.HOME_EVERYWHERE && on) ew else mine }
+                .map { it.take(StoriesWidget.COUNT) }
+                .distinctUntilChangedBy { l -> l.map { it.url } }
+                .collect { if (it.isNotEmpty()) StoriesWidget.publish(getApplication(), it) }
+        }
         // Quiet update check at most every 12 hours; the result shows in Settings > Updates.
         viewModelScope.launch {
             if (System.currentTimeMillis() - prefs.updateCheckedAt.first() > 12 * 3600_000L) checkForUpdate()
         }
     }
 
+    private var lastRefresh = 0L
     fun refresh() = refreshWith(bbcEnabled.value, categories.value)
+
+    /** Refreshes when the app comes back to the front after a while, so For you is current (the "New stories" pill says so). */
+    fun refreshIfStale() { if (!_refreshing.value && System.currentTimeMillis() - lastRefresh > 10 * 60_000L) refresh() }
 
     private fun refreshWith(bbc: Boolean, cats: List<String>) = viewModelScope.launch {
         _refreshing.value = true
-        if (bbc) { _home.value = repo.home(); _top.value = repo.top() }
-        _byCat.value = repo.allCategories(cats).also(::seedBylines)
-        loadEverywhereHome()
-        _byCat.value.values.forEach { resolveGoogle(it.filter { s -> s.source != null }) }
-        _refreshing.value = false
+        lastRefresh = System.currentTimeMillis()
+        _readSnapshot.value = readUrls.value
+        try {
+            if (bbc) {
+                // A failed load (offline, BBC down) keeps what is showing instead of emptying the page.
+                val h = repo.home()
+                if (h.breaking.isNotEmpty() || h.mostRead.isNotEmpty()) _home.value = h
+                repo.top().takeIf { it.isNotEmpty() }?.let { _top.value = it }
+            }
+            val got = repo.allCategories(cats).also(::seedBylines)
+            // Merge rather than replace: a follow added while this was loading keeps the stories it loaded meanwhile, and a
+            // feed that came back empty keeps its last stories. Follows that are gone are dropped.
+            _byCat.update { cur ->
+                val keep = cats.toSet() + categories.value
+                cur.filterKeys { it in keep } + got.filter { (k, v) -> v.isNotEmpty() || k !in cur }
+            }
+            loadEverywhereHome()
+            loadEverywhereFeed()
+            _byCat.value.values.forEach { resolveGoogle(it.filter { s -> s.source != null }) }
+        } finally {
+            _refreshing.value = false
+        }
         scanBylines()
     }
 
@@ -515,7 +666,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _videos = MutableStateFlow<Map<String, VideoInfo?>>(emptyMap())
     val videos = _videos.asStateFlow()
     fun loadVideo(s: Story) {
-        if (_videos.value.containsKey(s.url)) return
+        if (_videos.value[s.url] != null) return // a page that couldn't be read (null) is tried again next time
         viewModelScope.launch { val v = repo.video(s); _videos.update { it + (s.url to v) } }
     }
     suspend fun videoStream(versionId: String): String? = repo.videoStream(versionId)
@@ -531,14 +682,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Saves the visible follows, keeping any BBC ones that are hidden while BBC is off. */
     fun setCategories(list: List<String>) {
         // Follows hidden while BBC News or Everywhere is off are kept, so switching back restores them.
-        val hiddenNow = follows.value.filter { (!bbcEnabled.value && Categories.isBbc(it)) || (!everywhereOn.value && Categories.isEverywhere(it)) }
-        viewModelScope.launch { prefs.set(list + hiddenNow.filterNot { it in list }) }
+        val bbc = bbcEnabled.value; val ew = everywhereOn.value
+        viewModelScope.launch {
+            prefs.updateCategories { stored ->
+                val hiddenNow = stored.filter { (!bbc && Categories.isBbc(it)) || (!ew && Categories.isEverywhere(it)) }
+                list + hiddenNow.filterNot { it in list }
+            }
+        }
     }
 
-    fun loadArticle(s: Story) {
-        if (_blocks.value.containsKey(s.url)) return
+    /** Articles whose text couldn't be read last time (offline, timeout): opening them again tries again. */
+    private val unreadable = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    fun loadArticle(s: Story, force: Boolean = false) {
+        if (!force && _blocks.value.containsKey(s.url) && s.url !in unreadable) return
+        if (force || s.url in unreadable) _blocks.update { it - s.url } // back to the spinner while it loads again
         viewModelScope.launch {
             val a = repo.article(s)
+            if (a.blocks.isEmpty() && !a.info.paywalled) unreadable += s.url else unreadable -= s.url
             _blocks.update { it + (s.url to a.blocks) }
             _articleTopics.update { it + (s.url to a.topics) }
             _articleInfo.update { it + (s.url to a.info) }

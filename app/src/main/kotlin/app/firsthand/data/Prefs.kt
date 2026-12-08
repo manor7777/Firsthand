@@ -17,8 +17,18 @@ class Prefs(private val ctx: Context) {
     private val key = stringPreferencesKey("categories")
     private val default = listOf("World", "Tech", "Sport", "Science")
 
-    val categories: Flow<List<String>> = ctx.store.data.map { p ->
-        p[key]?.let { v -> (if ('\n' in v) v.split('\n') else v.split('|')) }?.map(Categories::normalize)?.filter(Categories::isValid)?.distinct() ?: default
+    private fun decodeCategories(v: String?): List<String> =
+        v?.let { (if ('\n' in it) it.split('\n') else it.split('|')) }?.map(Categories::normalize)?.filter(Categories::isValid)?.distinct() ?: default
+
+    val categories: Flow<List<String>> = ctx.store.data.map { p -> decodeCategories(p[key]) }
+
+    /**
+     * Read-modify-write in one step. DataStore runs edits one at a time on the stored value, so two quick taps (heart twice,
+     * follow then unfollow) both apply instead of the second overwriting the first with a stale list.
+     */
+    suspend fun updateCategories(f: (List<String>) -> List<String>) { ctx.store.edit { it[key] = f(decodeCategories(it[key])).joinToString("\n") } }
+    private suspend fun updateLines(k: androidx.datastore.preferences.core.Preferences.Key<String>, f: (List<String>) -> List<String>) {
+        ctx.store.edit { it[k] = f(lines(it[k])).joinToString("\n") }
     }
 
     private val accentKey = stringPreferencesKey("accent")
@@ -80,22 +90,28 @@ class Prefs(private val ctx: Context) {
     suspend fun setAlertCategories(v: List<String>) { ctx.store.edit { it[aCategories] = v.joinToString("\n") } }
     suspend fun setAlertKeywords(v: List<String>) { ctx.store.edit { it[aKeywords] = v.joinToString("\n") } }
     suspend fun setAlertPrimed(v: Collection<String>) { ctx.store.edit { it[aPrimed] = v.joinToString("\n") } }
+    suspend fun updateAlertOffSources(f: (List<String>) -> List<String>) = updateLines(aOffSources, f)
+    suspend fun updateAlertCategories(f: (List<String>) -> List<String>) = updateLines(aCategories, f)
+    suspend fun updateAlertKeywords(f: (List<String>) -> List<String>) = updateLines(aKeywords, f)
     suspend fun setQuiet(enabled: Boolean, start: Int, end: Int) { ctx.store.edit { it[qEnabled] = enabled; it[qStart] = start.coerceIn(0, 23); it[qEnd] = end.coerceIn(0, 23) } }
 
     // Writers whose articles are hidden everywhere (display names, one per line).
     private val blockedKey = stringPreferencesKey("blocked_authors")
     val blockedAuthors: Flow<List<String>> = ctx.store.data.map { it[blockedKey]?.split('\n')?.filter(String::isNotBlank) ?: emptyList() }
     suspend fun setBlockedAuthors(v: List<String>) { ctx.store.edit { it[blockedKey] = v.joinToString("\n") } }
+    suspend fun updateBlockedAuthors(f: (List<String>) -> List<String>) = updateLines(blockedKey, f)
 
     // Keywords whose stories are hidden: "subject|Justin Bieber" or "story|Justin Bieber", one per line (see Blocking).
     private val termsKey = stringPreferencesKey("blocked_terms")
     val blockedTerms: Flow<List<String>> = ctx.store.data.map { it[termsKey]?.split('\n')?.filter(String::isNotBlank) ?: emptyList() }
     suspend fun setBlockedTerms(v: List<String>) { ctx.store.edit { it[termsKey] = v.joinToString("\n") } }
+    suspend fun updateBlockedTerms(f: (List<String>) -> List<String>) = updateLines(termsKey, f)
 
     // Publishers whose stories are hidden everywhere ("Sky News", "dailymail.co.uk"), one per line (see BlockedPublishers).
     private val pubsKey = stringPreferencesKey("blocked_publishers")
     val blockedPublishers: Flow<List<String>> = ctx.store.data.map { it[pubsKey]?.split('\n')?.filter(String::isNotBlank) ?: emptyList() }
     suspend fun setBlockedPublishers(v: List<String>) { ctx.store.edit { it[pubsKey] = v.joinToString("\n") } }
+    suspend fun updateBlockedPublishers(f: (List<String>) -> List<String>) = updateLines(pubsKey, f)
 
     // Master switch for Everywhere (Google News / Bing News): off hides the Search chip, "Everywhere" follows and the home section.
     private val everywhereOnKey = booleanPreferencesKey("everywhere_enabled")
@@ -120,15 +136,66 @@ class Prefs(private val ctx: Context) {
     private val favoritesKey = stringPreferencesKey("favorites")
     val favorites: Flow<List<Story>> = ctx.store.data.map { Favorites.decode(it[favoritesKey]) }
     suspend fun setFavorites(v: List<Story>) { ctx.store.edit { it[favoritesKey] = Favorites.encode(v) } }
+    /** Applies [f] to the stored favourites atomically and returns the new list. */
+    suspend fun updateFavorites(f: (List<Story>) -> List<Story>): List<Story> {
+        var out = emptyList<Story>()
+        ctx.store.edit { out = f(Favorites.decode(it[favoritesKey])); it[favoritesKey] = Favorites.encode(out) }
+        return out
+    }
 
     // Added news sources: "p:<catalogue id>" or "c:<https rss url>|<name>", one per line (see Sources).
     private val sourcesKey = stringPreferencesKey("sources")
     val sources: Flow<List<String>> = ctx.store.data.map { it[sourcesKey]?.split('\n')?.filter(String::isNotBlank) ?: emptyList() }
     suspend fun setSources(v: List<String>) { ctx.store.edit { it[sourcesKey] = v.joinToString("\n") } }
+    suspend fun updateSources(f: (List<String>) -> List<String>) = updateLines(sourcesKey, f)
+
+    // Stories opened in the reader (addresses, newest last), so cards can be dimmed and optionally hidden.
+    private val readKey = stringPreferencesKey("read_urls")
+    private val hideReadKey = booleanPreferencesKey("hide_read")
+    val readUrls: Flow<List<String>> = ctx.store.data.map { lines(it[readKey]) }
+    val hideRead: Flow<Boolean> = ctx.store.data.map { it[hideReadKey] ?: false }
+    suspend fun addRead(url: String) = updateLines(readKey) { l -> if (l.lastOrNull() == url) l else (l - url + url).takeLast(MAX_READ) }
+    suspend fun setHideRead(v: Boolean) { ctx.store.edit { it[hideReadKey] = v } }
+
+    // Stories swiped away from For you (addresses, newest last).
+    private val dismissedKey = stringPreferencesKey("dismissed_urls")
+    val dismissedUrls: Flow<List<String>> = ctx.store.data.map { lines(it[dismissedKey]) }
+    suspend fun addDismissed(url: String) = updateLines(dismissedKey) { l -> (l - url + url).takeLast(MAX_READ) }
+    suspend fun removeDismissed(url: String) = updateLines(dismissedKey) { l -> l - url }
+
+    // Reader text: size and line spacing in percent, and serif or sans.
+    private val rScale = intPreferencesKey("reader_scale")
+    private val rSpacing = intPreferencesKey("reader_spacing")
+    private val rSerif = booleanPreferencesKey("reader_serif")
+    val readerScale: Flow<Int> = ctx.store.data.map { (it[rScale] ?: 100).coerceIn(80, 160) }
+    val readerSpacing: Flow<Int> = ctx.store.data.map { (it[rSpacing] ?: 120).coerceIn(100, 180) }
+    val readerSerif: Flow<Boolean> = ctx.store.data.map { it[rSerif] ?: false }
+    suspend fun setReader(scale: Int, spacing: Int, serif: Boolean) {
+        ctx.store.edit { it[rScale] = scale.coerceIn(80, 160); it[rSpacing] = spacing.coerceIn(100, 180); it[rSerif] = serif }
+    }
+
+    // Daily digest: one notification a day at [digestHour] with the top stories from your follows.
+    private val dEnabled = booleanPreferencesKey("digest_enabled")
+    private val dHour = intPreferencesKey("digest_hour")
+    val digestEnabled: Flow<Boolean> = ctx.store.data.map { it[dEnabled] ?: false }
+    val digestHour: Flow<Int> = ctx.store.data.map { (it[dHour] ?: 8).coerceIn(0, 23) }
+    suspend fun setDigest(enabled: Boolean, hour: Int) { ctx.store.edit { it[dEnabled] = enabled; it[dHour] = hour.coerceIn(0, 23) } }
+
+    // What For you is built from: "sources" (your sources, the default) or "everywhere" (publishers worldwide, by your follows).
+    private val homeModeKey = stringPreferencesKey("home_mode")
+    val homeMode: Flow<String> = ctx.store.data.map { if (it[homeModeKey] == HOME_EVERYWHERE) HOME_EVERYWHERE else HOME_SOURCES }
+    suspend fun setHomeMode(v: String) { ctx.store.edit { it[homeModeKey] = if (v == HOME_EVERYWHERE) HOME_EVERYWHERE else HOME_SOURCES } }
 
     private val updChecked = longPreferencesKey("update_checked_at")
     val updateCheckedAt: Flow<Long> = ctx.store.data.map { it[updChecked] ?: 0L }
     suspend fun setUpdateCheckedAt(v: Long) { ctx.store.edit { it[updChecked] = v } }
 
     suspend fun set(list: List<String>) { ctx.store.edit { it[key] = list.joinToString("\n") } }
+
+    companion object {
+        /** How many read / dismissed addresses are remembered (oldest are forgotten first). */
+        const val MAX_READ = 1500
+        const val HOME_SOURCES = "sources"
+        const val HOME_EVERYWHERE = "everywhere"
+    }
 }
