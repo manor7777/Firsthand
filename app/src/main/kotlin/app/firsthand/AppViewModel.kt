@@ -252,11 +252,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private var scanJob: kotlinx.coroutines.Job? = null
     /**
-     * Feeds don't say who wrote a story, so while anyone is blocked, read the bylines of the articles in loaded lists
-     * (a few at a time, disk-cached) and hide matches as they are found.
+     * BBC feeds don't say who wrote a story, so while anyone is blocked, or a BBC writer is followed or their page is open,
+     * read the bylines of the articles in loaded lists (a few at a time, disk-cached). Blocked writers' stories are hidden
+     * as they are found, and BBC writer pages fill up with them (BBC search alone rarely finds more than one).
      */
     private fun scanBylines() {
-        if (blockedAuthors.value.isEmpty()) return
+        val wantWriters = categories.value.any(Categories::isAuthor) || _pages.value.keys.any(Categories::isAuthor)
+        if (blockedAuthors.value.isEmpty() && !wantWriters) return
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
             kotlinx.coroutines.delay(500)
@@ -387,16 +389,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _pages = MutableStateFlow<Map<String, List<Story>?>>(emptyMap())
     /** Author/topic pages by follow key ("author:Name", "topic:id|Name"); a null value means still loading. */
     val pages: StateFlow<Map<String, List<Story>?>> by lazy {
-        combine(_pages, hidden, _byCat) { m, h, by ->
-            m.mapValues { (k, l) -> (if (Categories.isXAuthor(k)) writerStories(Categories.xauthorName(k), by.values.flatten()) else l)?.visible(h) }
+        combine(_pages, hidden, _byCat, loadedBylines) { m, h, by, (pool, bl) ->
+            m.mapValues { (k, l) ->
+                when {
+                    Categories.isXAuthor(k) -> writerStories(Categories.xauthorName(k), by.values.flatten())
+                    // A BBC writer: what search found, plus every loaded story whose byline credits them.
+                    Categories.isAuthor(k) -> Writers.storiesBy(Categories.authorName(k), pool, bl).let { mine -> if (l == null) mine.ifEmpty { null } else Writers.merge(l, mine) }
+                    else -> l
+                }?.visible(h)
+            }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
     }
 
     /** A non-BBC writer's stories: whatever their publisher's feeds you follow have loaded, newest first. */
-    private fun writerStories(name: String, pool: List<Story>): List<Story> {
-        val want = Author.key(name)
-        return pool.filter { s -> s.authors.any { Author.key(it.name) == want } }.distinctBy { it.url }.sortedByDescending { it.publishedMillis }
-    }
+    private fun writerStories(name: String, pool: List<Story>): List<Story> = Writers.storiesBy(name, pool, emptyMap())
 
     /** Remembers who wrote each story the feeds named a writer for, so blocking works on them like on BBC bylines. */
     private fun seedBylines(m: Map<String, List<Story>>) {
@@ -555,12 +561,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val hiddenAndRead = combine(hidden, readSkip) { h, r -> h to r }
 
+    /** Every BBC story loaded so far and the bylines read for them, so a BBC writer's page and follow list what they wrote. */
+    private val loadedBylines: StateFlow<Pair<List<Story>, Map<String, List<Author>>>> = combine(_home, _top, _byCat, _pages, _bylines) { h, top, by, pages, bl ->
+        (h.breaking + h.mostRead + top + by.values.flatten() + pages.values.filterNotNull().flatten()).filter { it.source == null && it.url in bl } to bl
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList<Story>() to emptyMap())
+
     /** Stories per followed item, in the user's order. Keywords match across everything loaded. */
-    val topicStories: StateFlow<Map<String, List<Story>>> = combine(categories, _byCat, _home, _top, hiddenAndRead) { cats, by, h, top, hr ->
+    val topicStories: StateFlow<Map<String, List<Story>>> = combine(categories, _byCat, _home, combine(_top, loadedBylines) { t, l -> t to l }, hiddenAndRead) { cats, by, h, topAndBylines, hr ->
+        val (top, writers) = topAndBylines
         val (hid, read) = hr
         val pool = (h.breaking + h.mostRead + top + by.values.flatten()).distinctBy { it.url }
         cats.associateWith { c ->
             if (Categories.isXAuthor(c)) writerStories(Categories.xauthorName(c), by.values.flatten()).visible(hid)
+            else if (Categories.isAuthor(c)) Writers.merge(by[c].orEmpty(), Writers.storiesBy(Categories.authorName(c), writers.first, writers.second)).visible(hid)
             else if (Categories.isKeyword(c)) {
                 // BBC search results, plus anything already loaded that mentions the word.
                 val k = c.removePrefix(Categories.KW).lowercase()

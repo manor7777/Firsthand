@@ -39,6 +39,23 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.ui.draw.alpha
 import kotlinx.coroutines.launch
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import coil.compose.AsyncImage
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
@@ -261,27 +278,80 @@ private fun HideReadButton(hideRead: Boolean, onHideRead: (Boolean) -> Unit) {
     }
 }
 
-/** Swipe a card left or right to hide that story from For you (Undo appears above the bar). Plain card when [onDismiss] is null. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Swipe a card left or right to hide that story from For you (Undo appears above the bar). Plain card when [onDismiss] is null.
+ *
+ * Deliberately hard to do by accident: only a clearly sideways drag (twice as far across as down) moves the card, so
+ * scrolling leaves it alone; the card has to be dragged [HIDE_AT] of its width before it is ready to go, which a buzz and
+ * a "Release to hide" label show; and nothing happens until you let go. Letting go short of that, or flicking, springs it back.
+ */
 @Composable
 private fun SwipeAway(s: Story, onDismiss: ((Story) -> Unit)?, content: @Composable () -> Unit) {
     if (onDismiss == null) { content(); return }
-    var done by remember { mutableStateOf(false) }
-    val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
-        if (v != SwipeToDismissBoxValue.Settled && !done) { done = true; onDismiss(s) }
-        v != SwipeToDismissBoxValue.Settled
-    })
-    SwipeToDismissBox(
-        state,
-        backgroundContent = {
-            val toStart = state.dismissDirection == SwipeToDismissBoxValue.EndToStart
-            Box(
-                Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 24.dp),
-                contentAlignment = if (toStart) Alignment.CenterEnd else Alignment.CenterStart,
-            ) { Text("Hide", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val slop = LocalViewConfiguration.current.touchSlop
+    val drag = remember { Animatable(0f) }
+    var width by remember { mutableIntStateOf(0) }
+    var armed by remember { mutableStateOf(false) }
+    var gone by remember { mutableStateOf(false) }
+    Box(
+        Modifier.onSizeChanged { width = it.width }.pointerInput(s.url) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (gone) return@awaitEachGesture
+                // Work out which way the finger is going before taking the gesture; up/down belongs to the list.
+                var dx = 0f; var dy = 0f
+                while (true) {
+                    val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                    if (!c.pressed || c.isConsumed) return@awaitEachGesture
+                    val d = c.positionChange(); dx += d.x; dy += d.y
+                    if (abs(dx) > slop || abs(dy) > slop) {
+                        if (abs(dx) > 2 * abs(dy)) { c.consume(); break } else return@awaitEachGesture
+                    }
+                }
+                val threshold = width * HIDE_AT
+                var pos = drag.value
+                val released = horizontalDrag(down.id) { c ->
+                    pos += c.positionChange().x
+                    c.consume()
+                    scope.launch { drag.snapTo(pos) }
+                    val now = width > 0 && abs(pos) >= threshold
+                    if (now != armed) {
+                        armed = now
+                        haptic.performHapticFeedback(if (now) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove)
+                    }
+                }
+                if (released && armed) {
+                    gone = true
+                    scope.launch { drag.animateTo(if (pos < 0) -width.toFloat() else width.toFloat(), tween(180)); onDismiss(s) }
+                } else {
+                    armed = false
+                    scope.launch { drag.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy)) }
+                }
+            }
         },
-    ) { content() }
+    ) {
+        if (drag.value != 0f) {
+            val toStart = drag.value < 0
+            val bg by animateColorAsState(if (armed) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh, label = "swipeBg")
+            val fg = if (armed) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+            Box(
+                Modifier.matchParentSize().clip(RoundedCornerShape(20.dp)).background(bg).padding(horizontal = 24.dp),
+                contentAlignment = if (toStart) Alignment.CenterEnd else Alignment.CenterStart,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.VisibilityOff, null, tint = fg)
+                    Text(if (armed) "Release to hide" else "Hide", style = MaterialTheme.typography.labelLarge, color = fg)
+                }
+            }
+        }
+        Box(Modifier.offset { IntOffset(drag.value.roundToInt(), 0) }) { content() }
+    }
 }
+
+/** How far across (share of the card's width) a card must be dragged before letting go hides it. */
+private const val HIDE_AT = 0.45f
 
 /** Favourites: stories saved with the heart in the reader, newest saved first. The heart on a card takes it off the list. */
 @Composable
