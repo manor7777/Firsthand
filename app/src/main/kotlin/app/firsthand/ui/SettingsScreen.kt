@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -40,7 +41,9 @@ import app.firsthand.data.Sources
 fun SettingsScreen(
     accent: String, mode: String,
     onAccent: (String) -> Unit, onMode: (String) -> Unit, onResetBar: () -> Unit,
-    exportJson: () -> String, importJson: (String) -> Boolean, alerts: AlertState, updates: UpdateUi, blocked: BlockedUi, sources: SourcesUi, onBack: () -> Unit,
+    exportJson: () -> String, importJson: (String) -> Boolean, alerts: AlertState, updates: UpdateUi, blocked: BlockedUi, sources: SourcesUi,
+    reader: ReaderUi = ReaderUi(100, 120, false) { _, _, _ -> },
+    onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
     var status by remember { mutableStateOf<String?>(null) }
@@ -61,7 +64,11 @@ fun SettingsScreen(
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val hz = remember { HazeState() }
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val headerH = 116.dp // back button + title row, the tab pill and the gaps between them
+    // Back button + title row and the tab pill, measured (from the top of the screen) so the blur band covers all of it.
+    var headerPx by remember { mutableIntStateOf(0) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val headerBottom = if (headerPx > 0) with(density) { headerPx.toDp() } else topInset + 116.dp
+    val headerH = headerBottom - topInset
     Surface(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
             key(tab) { // each tab opens scrolled to the top
@@ -79,6 +86,18 @@ fun SettingsScreen(
                             Text("Adds an Everywhere option to Search, lets you follow a keyword across all publishers in My News (so it shows in For you), and puts a From everywhere selection on the home page. Uses the Google News and Bing News feeds in your language, spaced out and cached so they don't block you. Hide publishers or topics in Blocking.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(sources.everywhereOn, sources.setEverywhere)
+                    }
+                    if (sources.everywhereOn) {
+                        Text("Home page", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(sources.homeMode != app.firsthand.data.Prefs.HOME_EVERYWHERE, { sources.setHomeMode(app.firsthand.data.Prefs.HOME_SOURCES) }, { Text("Your sources") })
+                            FilterChip(sources.homeMode == app.firsthand.data.Prefs.HOME_EVERYWHERE, { sources.setHomeMode(app.firsthand.data.Prefs.HOME_EVERYWHERE) }, { Text("Everywhere") })
+                        }
+                        Text(
+                            if (sources.homeMode == app.firsthand.data.Prefs.HOME_EVERYWHERE) "For you is built from publishers worldwide, tailored to what you follow: each topic you follow in My News (Tech, World, Sport...) reads that section of Google News, and keywords, BBC topics and local sections are searched across all publishers. Chips under the title narrow it to one of them. My News still shows your own sources."
+                            else "For you shows your own sources. Choose Everywhere to build it from publishers worldwide instead, using the topics and keywords you already follow.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     Heading("News sources")
                     Text("Add publishers that offer RSS feeds: local papers, national titles, world news. Their sections appear in My News under the publisher's name, and their writers can be followed or blocked like BBC ones.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -196,10 +215,13 @@ fun SettingsScreen(
                         else -> {
                     Heading("Theme")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (k, l) ->
+                        listOf("system" to "System", "light" to "Light", "dark" to "Dark", "black" to "Black").forEach { (k, l) ->
                             FilterChip(mode == k, { onMode(k) }, { Text(l) })
                         }
                     }
+                    if (mode == "black") Text("Dark, on pure black: the screen's pixels are off behind the page, which saves battery on OLED screens.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Heading("Reader text")
+                    ReaderTextSettings(reader)
                     Heading("Bottom bar")
                     Text("Press and hold a button in the bottom bar, then drag it to where you want it. The first button is your home page (the second one if Search is first).", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FilledTonalButton(onResetBar) { Text("Reset button order") }
@@ -241,8 +263,11 @@ fun SettingsScreen(
                     }
                 }
             }
-            EdgeScrim(hz, atTop = true, Modifier.align(Alignment.TopCenter).height(topInset + headerH + 28.dp))
-            Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp).padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            EdgeScrim(hz, atTop = true, Modifier.align(Alignment.TopCenter).height(headerBottom + ScrimFade))
+            Column(
+                Modifier.fillMaxWidth().onSizeChanged { headerPx = it.height }.statusBarsPadding().padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 PageHeaderRow("Settings", leading = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
                 SlidingPill(hz, tabs.size, tab, Modifier.fillMaxWidth(), height = 46.dp) { i, sel ->
                     Box(Modifier.weight(1f).fillMaxHeight().tap { tab = i }, contentAlignment = Alignment.Center) {
@@ -292,6 +317,8 @@ class SourcesUi(
     val bbcOn: Boolean, val setBbc: (Boolean) -> Unit,
     val readAny: Boolean = true, val setReadAny: (Boolean) -> Unit = {},
     val everywhereOn: Boolean = false, val setEverywhere: (Boolean) -> Unit = {},
+    /** What For you is built from: Prefs.HOME_SOURCES or Prefs.HOME_EVERYWHERE. */
+    val homeMode: String = app.firsthand.data.Prefs.HOME_SOURCES, val setHomeMode: (String) -> Unit = {},
 ) {
     val removeBbc: () -> Unit get() = { setBbc(false) }
 }
@@ -351,7 +378,33 @@ class AlertState(
     /** Keyword alerts as stored lines ("subject|Bieber"); [addKeyword] returns an error message or null. */
     val keywords: List<String>, val addKeyword: (String, BlockScope) -> String?, val removeKeyword: (String) -> Unit,
     val quietEnabled: Boolean, val quietStart: Int, val quietEnd: Int, val setQuiet: (Boolean, Int, Int) -> Unit,
+    val digestOn: Boolean = false, val digestHour: Int = 8, val setDigest: (Boolean, Int) -> Unit = { _, _ -> }, val testDigest: () -> Unit = {},
 )
+
+/** Reader text settings: size and line spacing in percent, serif or sans. */
+class ReaderUi(val scale: Int, val spacing: Int, val serif: Boolean, val set: (Int, Int, Boolean) -> Unit)
+
+@Composable
+private fun ReaderTextSettings(r: ReaderUi) {
+    // Sliders move a local value and save when let go, so dragging doesn't write the setting dozens of times.
+    var scale by remember(r.scale) { mutableFloatStateOf(r.scale.toFloat()) }
+    var spacing by remember(r.spacing) { mutableFloatStateOf(r.spacing.toFloat()) }
+    Text("Size ${scale.toInt()}%", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Slider(scale, { scale = it }, valueRange = 80f..160f, steps = 7, onValueChangeFinished = { r.set(scale.toInt(), spacing.toInt(), r.serif) })
+    Text("Line spacing ${"%.1f".format(spacing / 100f)}\u00D7", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Slider(spacing, { spacing = it }, valueRange = 100f..180f, steps = 7, onValueChangeFinished = { r.set(scale.toInt(), spacing.toInt(), r.serif) })
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(!r.serif, { r.set(scale.toInt(), spacing.toInt(), false) }, { Text("Sans") })
+        FilterChip(r.serif, { r.set(scale.toInt(), spacing.toInt(), true) }, { Text("Serif") })
+    }
+    val preview = ReaderStyle(scale / 100f, spacing / 100f, r.serif)
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Text(
+            "This is how articles will read. The quick brown fox jumps over the lazy dog, and the story carries on to a second line.",
+            Modifier.padding(16.dp), style = preview.apply(MaterialTheme.typography.bodyLarge),
+        )
+    }
+}
 
 @Composable
 private fun ToggleRow(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
@@ -469,6 +522,16 @@ private fun AlertsTab(alerts: AlertState, onStatus: (String) -> Unit) {
                 }
                 OutlinedButton({ alerts.removeKeyword(rule.line) }) { Text("Remove") }
             }
+        }
+    }
+
+    SectionCard("Daily digest") {
+        ToggleRow("Morning briefing", "One notification a day with the top stories from what you follow (the top of For you).", alerts.digestOn) { on ->
+            if (!on) alerts.setDigest(false, alerts.digestHour) else withNotifications { alerts.setDigest(true, alerts.digestHour) }
+        }
+        if (alerts.digestOn) {
+            HourRow("At", alerts.digestHour) { alerts.setDigest(true, it) }
+            OutlinedButton({ withNotifications { alerts.testDigest() } }) { Text("Send a test digest") }
         }
     }
 

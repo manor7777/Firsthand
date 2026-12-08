@@ -198,7 +198,7 @@ object Alerts {
     fun test(ctx: Context) = post(ctx, Story("test", "This is how a breaking news alert will look", "", "https://www.bbc.co.uk/news", null, "News", 0L, breaking = true), "Breaking news (test)", genericPicture("test"))
 }
 
-/** Fires when an alarm goes off (or after a reboot / app update, which clear alarms): re-arms the next one, then checks now. */
+/** Fires when an alarm goes off (alerts or the daily digest), or after a reboot / app update, which clear alarms: re-arms the next one, then does its job. */
 class AlertReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val ctx = context.applicationContext
@@ -206,6 +206,13 @@ class AlertReceiver : BroadcastReceiver() {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
             try {
                 val prefs = Prefs(ctx)
+                // The daily digest has its own alarm; a reboot or update clears both, so both are re-armed then.
+                val digestOn = prefs.digestEnabled.first()
+                if (digestOn) Digest.schedule(ctx, true, prefs.digestHour.first())
+                if (intent.action == Digest.ACTION) {
+                    if (digestOn) Digest.runNow(ctx)
+                    return@launch
+                }
                 if (prefs.alertEnabled.first()) {
                     Alerts.scheduleAlarm(ctx, prefs.alertInterval.first()) // first, so one failed check never breaks the chain
                     if (intent.action == Alerts.ACTION_CHECK) Alerts.checkNow(ctx)

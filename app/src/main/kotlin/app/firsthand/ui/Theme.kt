@@ -40,16 +40,24 @@ private fun seedScheme(seed: Color, dark: Boolean): ColorScheme {
     )
 }
 
-/** Material You by default; a chosen accent overrides it. [mode] is "system", "light" or "dark". */
+/** Material You by default; a chosen accent overrides it. [mode] is "system", "light", "dark" or "black" (dark on pure black, for OLED screens). */
 @Composable
 fun FirsthandTheme(accent: String = "dynamic", mode: String = "system", content: @Composable () -> Unit) {
-    val dark = when (mode) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+    val dark = when (mode) { "dark", "black" -> true; "light" -> false; else -> isSystemInDarkTheme() }
     val ctx = LocalContext.current
     val seed = if (accent == "dynamic") null else parseAccent(accent)
     val scheme = when {
         seed != null -> seedScheme(seed, dark)
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
         else -> seedScheme(Color(0xFF3B3FA8), dark)
-    }
+    }.let { if (mode == "black") it.onBlack() else it }
     MaterialTheme(colorScheme = scheme, content = content)
 }
+
+/** The dark scheme on true black: pixels off on OLED screens. Cards and containers stay a touch lighter so they still read as cards. */
+private fun ColorScheme.onBlack(): ColorScheme = copy(
+    background = Color.Black, surface = Color.Black,
+    surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF080808),
+    surfaceContainer = lerp(Color(0xFF101010), primary, 0.04f), surfaceContainerHigh = lerp(Color(0xFF181818), primary, 0.05f),
+    surfaceContainerHighest = lerp(Color(0xFF202020), primary, 0.06f), surfaceVariant = Color(0xFF1A1A1A),
+)
