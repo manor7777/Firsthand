@@ -251,6 +251,7 @@ private fun UndoBar(hz: HazeState, title: String, onUndo: () -> Unit, modifier: 
         androidx.compose.material3.Text(
             "Hidden: $title", Modifier.weight(1f, fill = false).padding(vertical = 12.dp), maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
         )
         androidx.compose.material3.TextButton(onUndo) { androidx.compose.material3.Text("Undo") }
     }
