@@ -272,6 +272,9 @@ class Repository(ctx: Context) {
      */
     private fun withVideo(p: ExternalArticle.Parsed, story: Story, stream: String?): ExternalArticle.Parsed {
         if (p.blocks.any { it is Block.Video } || (stream == null && !p.videoHint)) return p
+        // An article that has its text keeps it. Without a stream, loading the whole page inline (scripts, ads, autoplay) over the text is what
+        // crashed Sky News stories, so the page's own player is only a fallback for pages with nothing else to show.
+        if (stream == null && ExternalArticle.readable(p.blocks)) return p
         val desc = (p.description ?: story.summary.takeIf { it.length >= 40 })?.let { Block.Paragraph(it) }
         val player = if (stream != null) Block.Video(stream, story.imageUrl, null) else Block.Embed(story.url)
         return ExternalArticle.Parsed(listOf(player) + p.blocks + listOfNotNull(desc.takeIf { p.blocks.none { b -> b is Block.Paragraph } }), p.authors, p.published, p.updated, p.paywalled, false, p.description)

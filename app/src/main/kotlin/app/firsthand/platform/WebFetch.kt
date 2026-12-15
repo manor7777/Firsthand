@@ -57,6 +57,8 @@ object WebFetch {
                     }
                     // A script-built player asks for its stream by address; note it, so the story can play the video natively.
                     web.webViewClient = object : WebViewClient() {
+                        // If the page's renderer dies (heavy, video-laden pages), Android kills the whole app unless this says it was handled.
+                        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean { finish(null); return true }
                         override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
                             val u = request.url.toString()
                             if (u.startsWith("http") && mediaReq.containsMatchIn(u) && !adReq.containsMatchIn(u) && u !in media && media.size < 20) media += u
