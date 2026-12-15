@@ -339,7 +339,16 @@ internal fun BlockView(b: Block) {
 @Composable
 fun InlineEmbed(url: String) {
     AndroidView(
-        factory = { c -> WebView(c).apply { settings.javaScriptEnabled = true; settings.domStorageEnabled = true; setBackgroundColor(0); loadUrl(url) } },
+        factory = { c ->
+            WebView(c).apply {
+                settings.javaScriptEnabled = true; settings.domStorageEnabled = true; setBackgroundColor(0)
+                // A dead renderer would otherwise take the whole app down with it.
+                webViewClient = object : android.webkit.WebViewClient() {
+                    override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean = true
+                }
+                loadUrl(url)
+            }
+        },
         modifier = Modifier.fillMaxWidth().height(420.dp).padding(vertical = 8.dp),
     )
 }
@@ -354,6 +363,7 @@ private fun InstagramEmbed(url: String) {
             WebView(c).apply {
                 settings.javaScriptEnabled = true; settings.domStorageEnabled = true; setBackgroundColor(0)
                 webViewClient = object : android.webkit.WebViewClient() {
+                    override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean = true
                     override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
                         val u = request.url.toString()
                         if (u.startsWith(url.substringBefore("/embed/"))) return false
