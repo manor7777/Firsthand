@@ -50,6 +50,7 @@ object WebFetch {
                         runCatching { web.stopLoading(); web.destroy() }
                         if (cont.isActive) cont.resume(html?.let { Result(it, stream()) })
                     }
+                    var pollNow: () -> Unit = {} // set below: the client is built before poll() is declared
                     web.settings.apply {
                         javaScriptEnabled = true; domStorageEnabled = true
                         blockNetworkImage = true; mediaPlaybackRequiresUserGesture = false
@@ -60,7 +61,7 @@ object WebFetch {
                         // If the page's renderer dies (heavy, video-laden pages), Android kills the whole app unless this says it was handled.
                         override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean { finish(null); return true }
                         // The page has loaded: look for the article straight away instead of waiting for the next tick.
-                        override fun onPageFinished(view: WebView, url: String?) { if (!finished) handler.post { poll() } }
+                        override fun onPageFinished(view: WebView, url: String?) { if (!finished) handler.post { pollNow() } }
                         override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
                             val u = request.url.toString()
                             if (u.startsWith("http") && mediaReq.containsMatchIn(u) && !adReq.containsMatchIn(u) && u !in media && media.size < 20) media += u
@@ -83,6 +84,7 @@ object WebFetch {
                             } else { handler.removeCallbacksAndMessages(null); handler.postDelayed({ poll() }, 400) }
                         }
                     }
+                    pollNow = { poll() }
                     cont.invokeOnCancellation { handler.post { finish(null) } }
                     if (referer != null) web.loadUrl(url, mapOf("Referer" to referer)) else web.loadUrl(url)
                     handler.postDelayed({ poll() }, 600)
