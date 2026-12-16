@@ -59,6 +59,8 @@ object WebFetch {
                     web.webViewClient = object : WebViewClient() {
                         // If the page's renderer dies (heavy, video-laden pages), Android kills the whole app unless this says it was handled.
                         override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean { finish(null); return true }
+                        // The page has loaded: look for the article straight away instead of waiting for the next tick.
+                        override fun onPageFinished(view: WebView, url: String?) { if (!finished) handler.post { poll() } }
                         override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
                             val u = request.url.toString()
                             if (u.startsWith("http") && mediaReq.containsMatchIn(u) && !adReq.containsMatchIn(u) && u !in media && media.size < 20) media += u
@@ -66,7 +68,7 @@ object WebFetch {
                         }
                     }
                     val started = SystemClock.uptimeMillis()
-                    // Poll until the page holds a few real paragraphs (a bot check usually reloads into the article), or time runs out.
+                    // Poll (quickly: most pages are readable as soon as they load) until the page holds a few real paragraphs (a bot check usually reloads into the article), or time runs out.
                     fun poll() {
                         if (finished) return
                         web.evaluateJavascript("(function(){var v=document.querySelectorAll('video');for(var i=0;i<v.length;i++){v[i].muted=true;try{var r=v[i].play();if(r&&r.catch)r.catch(function(){})}catch(e){}}})()", null)
@@ -78,12 +80,12 @@ object WebFetch {
                                 web.evaluateJavascript("document.documentElement.outerHTML") { html ->
                                     finish(html?.let { runCatching { Json.decodeFromString<String>(it) }.getOrNull() })
                                 }
-                            } else handler.postDelayed({ poll() }, 1_500)
+                            } else { handler.removeCallbacksAndMessages(null); handler.postDelayed({ poll() }, 400) }
                         }
                     }
                     cont.invokeOnCancellation { handler.post { finish(null) } }
                     if (referer != null) web.loadUrl(url, mapOf("Referer" to referer)) else web.loadUrl(url)
-                    handler.postDelayed({ poll() }, 2_500)
+                    handler.postDelayed({ poll() }, 600)
                 }
             }
         }
