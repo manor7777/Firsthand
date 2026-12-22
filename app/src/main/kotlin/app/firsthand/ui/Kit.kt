@@ -182,7 +182,6 @@ fun Label(text: String, container: Color = MaterialTheme.colorScheme.errorContai
  */
 @Composable
 fun TextTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    if (DiagOff == "tabs") return
     val scroll = rememberScrollState()
     val spots = remember { mutableStateMapOf<Int, Pair<Float, Float>>() } // tab index -> left, right of its text (px)
     val sel = selected.coerceIn(0, (labels.size - 1).coerceAtLeast(0))

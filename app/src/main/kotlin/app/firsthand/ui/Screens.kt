@@ -21,8 +21,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.*
@@ -107,7 +105,7 @@ fun StoryCard(s: Story, big: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun Photo(url: String, modifier: Modifier, dim: Boolean = false) =
-    if (DiagOff == "photos") Unit else AsyncImage(url, null, modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest).alpha(if (dim) 0.5f else 1f), contentScale = ContentScale.Crop)
+    AsyncImage(url, null, modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest).alpha(if (dim) 0.5f else 1f), contentScale = ContentScale.Crop)
 
 /** True while more than one source is in use (BBC News counts): only then do cards say which source a story is from. */
 val LocalShowSource = compositionLocalOf { false }
@@ -162,16 +160,16 @@ private fun LeadCarousel(stories: List<Story>, label: (Story) -> String, onHide:
     val palette = LocalPalette.current
     val accent = Color(palette.accentOnImage)
     val light = Color(0xFFF6F2EA)
-    Box(Modifier.fillMaxWidth().height(310.dp).then(if (DiagOff == "noborder") Modifier.clip(MaterialTheme.shapes.medium) else Modifier.panel())) {
-        val page: @Composable (Int) -> Unit = page@{ p ->
-            val s = stories.getOrNull(p) ?: return@page
+    Box(Modifier.fillMaxWidth().height(310.dp).panel()) {
+        HorizontalPager(pager, Modifier.fillMaxSize(), key = { stories.getOrNull(it)?.url ?: it }) { p ->
+            val s = stories.getOrNull(p) ?: return@HorizontalPager
             Box(Modifier.fillMaxSize().clickable { onOpen(p) }) {
                 Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(accent.copy(alpha = 0.35f).compositeOver(Color.Black), Color.Black))))
-                if (DiagOff != "img") s.imageUrl?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                val fade = if (DiagOff == "two") Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.92f)))
-                    else Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 0.2f to Color.Transparent, 0.62f to Color.Black.copy(alpha = 0.72f), 1f to Color.Black.copy(alpha = 0.92f))
-                if (DiagOff == "rect") Canvas(Modifier.matchParentSize()) { drawRoundRect(fade, cornerRadius = CornerRadius(2.dp.toPx())) }
-                else Box(Modifier.matchParentSize().background(fade))
+                s.imageUrl?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                // Two simple fades, top (under the dots) and bottom (under the words). One four-stop gradient inside the card's clipped
+                // corners took down the Android emulator's software graphics.
+                Box(Modifier.fillMaxWidth().fillMaxHeight(0.22f).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))))
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.75f).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.94f)))))
                 Column(Modifier.align(Alignment.BottomStart).padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(label(s).uppercase(), color = accent, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp))
@@ -198,8 +196,7 @@ private fun LeadCarousel(stories: List<Story>, label: (Story) -> String, onHide:
                 }
             }
         }
-        if (DiagOff == "pager") page(0) else HorizontalPager(pager, Modifier.fillMaxSize(), key = { stories.getOrNull(it)?.url ?: it }) { page(it) }
-        if (DiagOff != "dots" && stories.size > 1) Row(Modifier.align(Alignment.TopStart).padding(start = 12.dp)) {
+        if (stories.size > 1) Row(Modifier.align(Alignment.TopStart).padding(start = 12.dp)) {
             stories.indices.forEach { i ->
                 val here = i == pager.currentPage
                 val w by animateDpAsState(if (here) 22.dp else 10.dp, label = "dot")
@@ -214,7 +211,6 @@ private fun LeadCarousel(stories: List<Story>, label: (Story) -> String, onHide:
 /** Most read as a sideways row of small numbered cards. */
 @Composable
 private fun MostReadRow(stories: List<Story>, onOpen: (Int) -> Unit) {
-    if (DiagOff == "most") return
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = Gutter)) {
         itemsIndexed(stories, key = { _, s -> s.url }) { i, s ->
             val read = s.url in LocalReadUrls.current
