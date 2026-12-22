@@ -40,6 +40,7 @@ adb shell am start -n "$PKG/.MainActivity" >/dev/null; log "launched; waiting fo
 alive() { timeout 20 adb shell true >/dev/null 2>&1 || { log "the emulator has gone"; exit 1; }; }
 sleep 20
 alive
+has "Tap anywhere to dismiss" && { adb shell input tap $((W/2)) $((H/3)); sleep 2; }
 shot 01-home 3
 alive
 
@@ -58,10 +59,13 @@ tap --card && {
   adb shell input tap $((W/2)) $((H*22/100)); sleep 5
   if has "Save picture"; then
     shot 04-picture 1
-    adb shell "input tap $((W/2)) $((H/2)); input tap $((W/2)) $((H/2))"; extra picture-zoomed 2
     tap "Save picture"; extra picture-saved 0.3; sleep 3
     log "gallery: $(adb shell content query --uri content://media/external/images/media --projection _display_name:mime_type:relative_path:_size | tr '\n' ' ')"
+    # A double tap: the two taps have to be close together, but not instantaneous.
+    adb shell "input tap $((W/2)) $((H/2)) & sleep 0.15; input tap $((W/2)) $((H/2)); wait"; extra picture-zoomed 2
+    has "Close picture" || { adb shell input tap $((W/2)) $((H/2)); sleep 2; }   # the buttons can be hidden
     tap "Close picture"
+    has "Close picture" && back
   else log "NOT FOUND: picture viewer"; fi
   adb shell input swipe $((W/2)) $((H*75/100)) $((W/2)) $((H*25/100)) 500; extra article-scrolled 2
   back

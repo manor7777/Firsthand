@@ -208,19 +208,20 @@ private fun LeadCarousel(stories: List<Story>, label: (Story) -> String, onHide:
     }
 }
 
-/** Most read as a sideways row of small numbered cards. */
+/** Most read as a sideways row of small numbered cards. BBC's list usually comes without pictures, so then the cards are words only. */
 @Composable
 private fun MostReadRow(stories: List<Story>, onOpen: (Int) -> Unit) {
+    val pictures = stories.any { it.imageUrl != null }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = Gutter)) {
         itemsIndexed(stories, key = { _, s -> s.url }) { i, s ->
             val read = s.url in LocalReadUrls.current
-            Column(Modifier.width(164.dp).height(232.dp).panel().clickable { onOpen(i) }) {
-                Box(Modifier.fillMaxWidth().height(112.dp)) {
+            Column(Modifier.width(164.dp).height(if (pictures) 232.dp else 160.dp).panel().clickable { onOpen(i) }) {
+                if (pictures) Box(Modifier.fillMaxWidth().height(112.dp)) {
                     Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.surfaceContainerHighest))
                     s.imageUrl?.let { Photo(it, Modifier.matchParentSize(), dim = read) }
                     Box(Modifier.align(Alignment.BottomStart).size(38.dp).background(MaterialTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) { Rank(i + 1) }
-                }
-                Text(s.title, Modifier.padding(12.dp), maxLines = 5, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge.copy(lineHeight = 18.sp, letterSpacing = 0.sp), color = if (read) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                } else Box(Modifier.padding(start = 12.dp, top = 10.dp)) { Rank(i + 1) }
+                Text(s.title, Modifier.padding(horizontal = 12.dp, vertical = if (pictures) 12.dp else 6.dp), maxLines = 5, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge.copy(lineHeight = 18.sp, letterSpacing = 0.sp), color = if (read) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
             }
         }
     }
