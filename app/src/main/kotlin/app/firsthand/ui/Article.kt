@@ -189,6 +189,32 @@ private fun TapImage(url: String, caption: String?, modifier: Modifier, scale: C
     AsyncImage(url, caption, modifier.clickable(onClickLabel = "View picture") { open(url) }, contentScale = scale)
 }
 
+/** Width over height of pictures already seen, so one scrolled back to takes its place at once. */
+private val pictureShapes = android.util.LruCache<String, Float>(200)
+
+/**
+ * A picture in the body of a story. Its space is kept before it has loaded (most news photos are 16:9, and it is corrected once
+ * the real shape is known): a picture with no height until it arrives shoves the text down while you scroll.
+ */
+@Composable
+private fun BodyImage(url: String, caption: String?) {
+    val open = LocalOpenImage.current
+    var shape by remember(url) { mutableFloatStateOf(pictureShapes.get(url) ?: (16f / 9f)) }
+    AsyncImage(
+        url, caption,
+        Modifier.fillMaxWidth().aspectRatio(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .clickable(onClickLabel = "View picture") { open(url) },
+        contentScale = ContentScale.Fit,
+        onSuccess = {
+            val d = it.result.drawable
+            if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
+                shape = d.intrinsicWidth.toFloat() / d.intrinsicHeight
+                pictureShapes.put(url, shape)
+            }
+        },
+    )
+}
+
 /** The lead picture shown at the top of a story, given its text: none when it opens with a video. */
 private fun heroOf(s: Story, blocks: List<Block>?): String? =
     if (blocks?.firstOrNull() is Block.Video) null else (leadDuplicate(s.imageUrl, blocks)?.value as? Block.Image)?.url ?: s.imageUrl
@@ -376,7 +402,7 @@ internal fun BlockView(b: Block) {
         is Block.Heading -> Text(b.text, pad.padding(top = 10.dp), style = rs.apply(MaterialTheme.typography.titleLarge, body = false).copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
         is Block.Quote -> Text(b.text, pad, style = rs.apply(MaterialTheme.typography.titleMedium), color = MaterialTheme.colorScheme.primary)
         is Block.Image -> Column(Modifier.padding(vertical = 8.dp)) {
-            TapImage(b.url, b.caption, Modifier.fillMaxWidth(), ContentScale.FillWidth)
+            BodyImage(b.url, b.caption)
             b.caption?.takeIf { it.isNotBlank() }?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         is Block.Embed -> if (b.url.startsWith("https://www.instagram.com/")) InstagramEmbed(b.url) else InlineEmbed(b.url)
