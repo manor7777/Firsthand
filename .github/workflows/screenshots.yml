@@ -17,13 +17,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: none, app: "", gpu: swiftshader_indirect, api: 34 }
-          - { name: fonts, app: "", gpu: swiftshader_indirect, api: 34 }
-          - { name: sweep, app: "", gpu: swiftshader_indirect, api: 34 }
-          - { name: tabs, app: "", gpu: swiftshader_indirect, api: 34 }
-          - { name: lead, app: "", gpu: swiftshader_indirect, api: 34 }
-          - { name: photos, app: "", gpu: swiftshader_indirect, api: 34 }
-          - { name: most, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: clip, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: img, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: grad, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: dots, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: pager, app: "", gpu: swiftshader_indirect, api: 34 }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4

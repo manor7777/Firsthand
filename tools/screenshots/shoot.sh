@@ -43,6 +43,7 @@ for i in 1 2 3 4; do sleep 5; log "TEMP $(free -m | sed -n 2p | tr -s ' ') $(tim
 alive
 shot 01-home 3
 alive
+[ "${OFF:-none}" != none ] && { log "variant survived"; exit 0; }
 
 # Hold the page pulled down, let go, and catch it refreshing.
 adb shell "input motionevent DOWN $((W/2)) $((H*50/100)); for y in 53 56 59 62 65 68; do input motionevent MOVE $((W/2)) \$(($H*\$y/100)); done"

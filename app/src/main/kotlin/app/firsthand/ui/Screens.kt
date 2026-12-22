@@ -155,19 +155,18 @@ private fun SectionLabel(t: String) = Eyebrow(t, Modifier.padding(top = 16.dp, b
  */
 @Composable
 private fun LeadCarousel(stories: List<Story>, label: (Story) -> String, onHide: ((Story) -> Unit)?, onOpen: (Int) -> Unit) {
-    if (DiagOff == "lead") return
     val pager = rememberPagerState { stories.size }
     val scope = rememberCoroutineScope()
     val palette = LocalPalette.current
     val accent = Color(palette.accentOnImage)
     val light = Color(0xFFF6F2EA)
-    Box(Modifier.fillMaxWidth().height(310.dp).panel()) {
-        HorizontalPager(pager, Modifier.fillMaxSize(), key = { stories.getOrNull(it)?.url ?: it }) { p ->
-            val s = stories.getOrNull(p) ?: return@HorizontalPager
+    Box(Modifier.fillMaxWidth().height(310.dp).then(if (DiagOff == "clip") Modifier else Modifier.panel())) {
+        val page: @Composable (Int) -> Unit = page@{ p ->
+            val s = stories.getOrNull(p) ?: return@page
             Box(Modifier.fillMaxSize().clickable { onOpen(p) }) {
                 Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(accent.copy(alpha = 0.35f).compositeOver(Color.Black), Color.Black))))
-                s.imageUrl?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 0.2f to Color.Transparent, 0.62f to Color.Black.copy(alpha = 0.72f), 1f to Color.Black.copy(alpha = 0.92f))))
+                if (DiagOff != "img") s.imageUrl?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                if (DiagOff != "grad") Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 0.2f to Color.Transparent, 0.62f to Color.Black.copy(alpha = 0.72f), 1f to Color.Black.copy(alpha = 0.92f))))
                 Column(Modifier.align(Alignment.BottomStart).padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(label(s).uppercase(), color = accent, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp))
@@ -194,7 +193,8 @@ private fun LeadCarousel(stories: List<Story>, label: (Story) -> String, onHide:
                 }
             }
         }
-        if (stories.size > 1) Row(Modifier.align(Alignment.TopStart).padding(start = 12.dp)) {
+        if (DiagOff == "pager") page(0) else HorizontalPager(pager, Modifier.fillMaxSize(), key = { stories.getOrNull(it)?.url ?: it }) { page(it) }
+        if (DiagOff != "dots" && stories.size > 1) Row(Modifier.align(Alignment.TopStart).padding(start = 12.dp)) {
             stories.indices.forEach { i ->
                 val here = i == pager.currentPage
                 val w by animateDpAsState(if (here) 22.dp else 10.dp, label = "dot")
