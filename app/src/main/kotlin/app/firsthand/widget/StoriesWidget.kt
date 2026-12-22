@@ -6,6 +6,8 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.view.View
 import android.widget.RemoteViews
 import androidx.work.Constraints
@@ -18,6 +20,12 @@ import androidx.work.WorkerParameters
 import app.firsthand.MainActivity
 import app.firsthand.R
 import app.firsthand.data.Favorites
+import app.firsthand.data.Prefs
+import app.firsthand.ui.Palette
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import app.firsthand.data.Story
 import app.firsthand.notify.Alerts
 import app.firsthand.notify.HeadlessForYou
@@ -29,7 +37,10 @@ import java.io.File
  */
 class StoriesWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        render(context, manager, ids, load(context))
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.Default).launch {
+            try { render(context, manager, ids, load(context), Prefs(context).accent.first()) } catch (_: Exception) {} finally { pending.finish() }
+        }
         // Fetch fresh stories in the background (the app may not have run for a while). Only when what is shown is over half an
         // hour old: WorkManager finishing a job can itself prompt another widget update, which would otherwise loop.
         val f = file(context)
@@ -52,17 +63,36 @@ class StoriesWidget : AppWidgetProvider() {
         fun load(ctx: Context): List<Story> = runCatching { Favorites.decode(file(ctx).readText()) }.getOrDefault(emptyList())
 
         /** Stores [stories] and redraws every placed widget. Cheap when no widget is placed. */
-        fun publish(ctx: Context, stories: List<Story>) {
+        suspend fun publish(ctx: Context, stories: List<Story>) {
             val manager = AppWidgetManager.getInstance(ctx) ?: return
             val ids = manager.getAppWidgetIds(ComponentName(ctx, StoriesWidget::class.java))
             if (ids.isEmpty()) return
             val list = stories.take(COUNT)
             runCatching { file(ctx).writeText(Favorites.encode(list)) }
-            render(ctx, manager, ids, list)
+            render(ctx, manager, ids, list, Prefs(ctx).accent.first())
         }
 
-        private fun render(ctx: Context, manager: AppWidgetManager, ids: IntArray, stories: List<Story>) {
+        /** Redraws every placed widget in a newly chosen accent. */
+        fun restyle(ctx: Context, accent: String) {
+            val manager = AppWidgetManager.getInstance(ctx) ?: return
+            val ids = manager.getAppWidgetIds(ComponentName(ctx, StoriesWidget::class.java))
+            if (ids.isNotEmpty()) render(ctx, manager, ids, load(ctx), accent)
+        }
+
+        /** The app's colours for the phone's light and dark modes (the widget follows the phone, not the app's own theme setting). */
+        private fun colour(ctx: Context, views: RemoteViews, accent: String) {
+            fun seed(dark: Boolean) = (if (accent == "dynamic") null else runCatching { Color.parseColor(accent) }.getOrNull())
+                ?: ctx.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
+            val day = Palette(seed(false), dark = false)
+            val night = Palette(seed(true), dark = true)
+            views.setColorStateList(R.id.widget_root, "setBackgroundTintList", ColorStateList.valueOf(day.panel), ColorStateList.valueOf(night.panel))
+            views.setColorInt(R.id.widget_header, "setTextColor", day.accent, night.accent)
+            (rows + R.id.widget_empty).forEach { views.setColorInt(it, "setTextColor", day.text, night.text) }
+        }
+
+        private fun render(ctx: Context, manager: AppWidgetManager, ids: IntArray, stories: List<Story>, accent: String) {
             val views = RemoteViews(ctx.packageName, R.layout.widget_stories)
+            colour(ctx, views, accent)
             val openApp = PendingIntent.getActivity(
                 ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

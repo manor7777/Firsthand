@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Behind the first frame, in slate blue's page colour, so the app doesn't flash white. -->
+    <color name="launch_background">#EBF2F7</color>
     <style name="Theme.Firsthand" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">@color/launch_background</item>
     </style>
 </resources>

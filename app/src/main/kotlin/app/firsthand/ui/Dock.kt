@@ -1,9 +1,14 @@
 package app.firsthand.ui
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -37,6 +42,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.zIndex
+import androidx.compose.runtime.key
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import app.firsthand.data.BarOrder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,7 +54,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.HazeState
 
 /** The bottom bar's buttons. Search is one too: it opens the search field instead of a page. The user orders them (see [BarOrder]). */
 enum class Tab(val id: String, val label: String, val icon: ImageVector, val iconOff: ImageVector) {
@@ -61,13 +68,13 @@ enum class Tab(val id: String, val label: String, val icon: ImageVector, val ico
 }
 
 /**
- * One wide glass pill of buttons in the user's order. Press and hold a button, then drag it sideways to rearrange; the new
- * order is saved when you let go. Search is a button like the rest (it never stays selected: it turns the bar into the
- * search field, and tapping the circle or X exits search).
+ * The bottom bar: flat, docked, with a hairline on top. An accent line marks the selected tab; it stretches towards the next one (the
+ * edge it is heading for runs ahead, the other follows) and settles. Press and hold a button, then drag it sideways to rearrange; the
+ * new order is saved when you let go. Search is a button like the rest (it never stays selected: it turns the bar into the search
+ * field, and tapping the page button or X exits search).
  */
 @Composable
-fun GlassDock(
-    hz: HazeState,
+fun BottomBar(
     items: List<Tab>,
     tab: Tab,
     searching: Boolean,
@@ -79,9 +86,14 @@ fun GlassDock(
     onQuery: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val line = MaterialTheme.colorScheme.outlineVariant
+    val accent = MaterialTheme.colorScheme.primary
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).windowInsetsPadding(if (searching) WindowInsets.ime.union(WindowInsets.navigationBars) else WindowInsets.navigationBars).animateContentSize(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier.fillMaxWidth().background(Color(LocalPalette.current.bar))
+            .drawBehind { drawRect(line, size = Size(size.width, 1.dp.toPx())) }
+            .tap {} // taps between the buttons don't reach the list behind the bar
+            .windowInsetsPadding(if (searching) WindowInsets.ime.union(WindowInsets.navigationBars) else WindowInsets.navigationBars)
+            .height(BarHeight),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!searching) {
@@ -97,22 +109,27 @@ fun GlassDock(
             val savedItems by rememberUpdatedState(items)
             val save by rememberUpdatedState(onReorder)
             fun finish() { dragging = null; dragX = 0f; quietUntil = android.os.SystemClock.uptimeMillis() + 350; if (work != savedItems) save(work) }
-            // While dragging, the highlight sits under the selected button (following the finger if that is the one being dragged)
-            // instead of springing to its slot a beat late.
             val slot = work.indexOf(tab).coerceAtLeast(0)
-            val target = if (dragging == tab) slot + dragX / itemW else slot.toFloat()
-            val follow by androidx.compose.animation.core.animateFloatAsState(
-                target, if (dragging == tab) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(140), label = "follow",
-            )
-            SlidingPill(
-                hz, work.size, slot, Modifier.weight(1f).onSizeChanged { barW = it.width },
-                height = 64.dp, keys = work.map { it.id }, position = if (dragging != null) follow else null,
-            ) { i, sel ->
-                val t = work[i]
+            val last = remember { intArrayOf(slot) }
+            val right = remember(slot) { (slot >= last[0]).also { last[0] = slot } }
+            // While the selected button itself is dragged the line follows the finger instead of springing to its slot a beat late.
+            val held = dragging == tab
+            val target = if (held) slot + dragX / itemW else slot.toFloat()
+            val x0 by animateFloatAsState(target, if (held) snap() else tween(if (right) 380 else 200, easing = Glide), label = "barLeft")
+            val x1 by animateFloatAsState(target + 1f, if (held) snap() else tween(if (right) 200 else 380, easing = Glide), label = "barRight")
+            Row(
+                Modifier.fillMaxSize().onSizeChanged { barW = it.width }.drawBehind {
+                    val w = size.width / work.size.coerceAtLeast(1)
+                    drawRect(accent, Offset((x0 + 0.28f) * w, 0f), Size(((x1 - x0 - 0.56f) * w).coerceAtLeast(0f), 2.dp.toPx()))
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                work.forEach { t -> key(t.id) {
+                val sel = t == tab
                 val lifted = dragging == t
-                val c = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                val c = if (sel) accent else MaterialTheme.colorScheme.onSurfaceVariant
                 Column(
-                    Modifier.weight(1f)
+                    Modifier.weight(1f).fillMaxHeight()
                         .zIndex(if (lifted) 1f else 0f)
                         .graphicsLayer { if (lifted) { translationX = dragX; scaleX = 1.12f; scaleY = 1.12f; alpha = 0.92f } }
                         .pointerInput(t) {
@@ -139,21 +156,22 @@ fun GlassDock(
                             )
                         }
                         .tap { if (dragging == null && android.os.SystemClock.uptimeMillis() >= quietUntil) { if (t == Tab.Search) onSearch() else onTab(t) } }
-                        .padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .semantics { selected = sel },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                 ) {
                     Icon(if (sel) t.icon else t.iconOff, t.label, tint = c)
-                    Text(t.label, color = c, style = MaterialTheme.typography.labelMedium, fontWeight = if (sel) androidx.compose.ui.text.font.FontWeight.SemiBold else null)
+                    Text(t.label, color = c, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
+                } }
             }
         } else {
             val focus = FocusRequester()
             LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-            // Always-visible way out: the circle returns to the tab you came from.
-            Box(Modifier.size(64.dp).glass(hz).tap(onExit), contentAlignment = Alignment.Center) {
-                Icon(tab.icon, "Back to ${tab.label}", tint = MaterialTheme.colorScheme.onSurface)
+            // Always-visible way out: this button returns to the tab you came from.
+            Box(Modifier.size(BarHeight).tap(onExit), contentAlignment = Alignment.Center) {
+                Icon(tab.icon, "Back to ${tab.label}", tint = accent)
             }
-            Row(Modifier.weight(1f).height(64.dp).glass(hz, CircleShape).padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).padding(end = 12.dp).height(48.dp).panel(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Box(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     if (query.isEmpty()) Text("Search news", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -164,7 +182,7 @@ fun GlassDock(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(),
                     )
                 }
-                Box(Modifier.size(56.dp).tap { if (query.isEmpty()) onExit() else onQuery("") }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).tap { if (query.isEmpty()) onExit() else onQuery("") }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.Close, "Clear")
                 }
             }
@@ -181,11 +199,10 @@ fun BarTip(onDismiss: () -> Unit) {
     ) {
         androidx.compose.material3.Surface(
             Modifier.padding(horizontal = 24.dp).padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 120.dp),
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 6.dp,
+            shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHigh, border = hairline(),
         ) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Make the bar yours", style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                Eyebrow("Make the bar yours")
                 Text("Press and hold any button down here, then drag it left or right to put the buttons in the order you like. The first one is your home page.", style = MaterialTheme.typography.bodyMedium)
                 Text("Tap anywhere to dismiss", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

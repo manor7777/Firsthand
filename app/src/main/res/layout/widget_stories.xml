@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Home screen widget: the top of For you (see widget/StoriesWidget.kt). Five rows; unused ones are hidden. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
@@ -12,9 +13,10 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:paddingBottom="6dp"
-        android:text="Firsthand · For you"
-        android:textStyle="bold"
-        android:textSize="14sp"
+        android:text="FIRSTHAND · FOR YOU"
+        android:fontFamily="sans-serif-medium"
+        android:letterSpacing="0.16"
+        android:textSize="11sp"
         android:textColor="@color/widget_accent" />
 
     <TextView

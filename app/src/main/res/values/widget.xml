@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">Top stories from For you</string>
-    <!-- Material You colours (Android 12+, the app's minimum) so the widget matches the home screen. -->
+    <!-- Only seen until StoriesWidget first draws: it then sets the app's own colours, from the chosen accent. -->
     <color name="widget_background">@android:color/system_neutral1_50</color>
     <color name="widget_text">@android:color/system_neutral1_900</color>
     <color name="widget_accent">@android:color/system_accent1_600</color>

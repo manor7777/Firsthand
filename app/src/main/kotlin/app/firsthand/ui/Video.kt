@@ -18,7 +18,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
@@ -61,7 +60,7 @@ fun VideoPage(s: Story, support: VideoSupport, visible: Boolean, follows: List<S
     }
     val portrait = info?.portrait == true
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = readerTopInset(), bottom = 48.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
         item {
             // Exact size from the screen: landscape 16:9 full width; portrait 9:16 capped to 60% of the screen height.
             BoxWithConstraints(Modifier.fillMaxWidth().background(Color.Black).clipToBounds(), contentAlignment = Alignment.Center) {
@@ -75,9 +74,9 @@ fun VideoPage(s: Story, support: VideoSupport, visible: Boolean, follows: List<S
                     Play.Page -> Box(Modifier.fillMaxWidth().height(maxWidth * 9f / 16f + 120.dp)) { InlineEmbed(s.url) }
                     else -> Box(frame.clickable(enabled = info != null || loaded) { play = if (info?.versionId != null) Play.Finding else Play.Page }, Alignment.Center) {
                         (info?.poster ?: s.imageUrl)?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                        Box(Modifier.size(72.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), Alignment.Center) {
-                            if (p == Play.Finding || !loaded) CircularProgressIndicator(Modifier.size(32.dp), color = Color.White, strokeWidth = 3.dp)
-                            else Icon(Icons.Filled.PlayArrow, "Play video", Modifier.size(44.dp), tint = Color.White)
+                        Box(Modifier.size(68.dp).clip(CircleShape).background(Color(LocalPalette.current.accentOnImage)), Alignment.Center) {
+                            if (p == Play.Finding || !loaded) CircularProgressIndicator(Modifier.size(32.dp), color = Color.Black, strokeWidth = 3.dp)
+                            else Icon(Icons.Filled.PlayArrow, "Play video", Modifier.size(38.dp), tint = Color.Black)
                         }
                     }
                 }
@@ -85,9 +84,9 @@ fun VideoPage(s: Story, support: VideoSupport, visible: Boolean, follows: List<S
         }
         item {
             Column(Modifier.padding(20.dp, 18.dp, 20.dp, 4.dp)) {
-                Text(info?.title ?: s.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 val dur = info?.durationSec?.let { " · %d:%02d".format(it / 60, it % 60) }.orEmpty()
-                Text("Video$dur", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                Text("Video$dur", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                Text(info?.title ?: s.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.headlineMedium)
             }
         }
         if (info != null) items(info.summary) { BlockView(it) }
@@ -144,13 +143,13 @@ internal fun VideoBlockView(v: app.firsthand.data.Block.Video, pageUrl: String) 
         if (playing && !failed) HlsPlayer(v.url, frame, onSize = { ratio = it.coerceIn(0.4f, 2.4f) }) { failed = true; playing = false }
         else Box(frame.clickable { failed = false; playing = true }, Alignment.Center) {
             v.poster?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-            Box(Modifier.size(72.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), Alignment.Center) {
-                Icon(Icons.Filled.PlayArrow, "Play video", Modifier.size(44.dp), tint = Color.White)
+            Box(Modifier.size(68.dp).clip(CircleShape).background(Color(LocalPalette.current.accentOnImage)), Alignment.Center) {
+                Icon(Icons.Filled.PlayArrow, "Play video", Modifier.size(38.dp), tint = Color.Black)
             }
         }
     }
     if (failed) Row(Modifier.padding(20.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Couldn't play this video here.", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FilledTonalButton({ app.firsthand.platform.ExternalBrowser.open(ctx, pageUrl) }) { Text("Open original") }
+        LineButton({ app.firsthand.platform.ExternalBrowser.open(ctx, pageUrl) }) { Text("Open original") }
     }
 }

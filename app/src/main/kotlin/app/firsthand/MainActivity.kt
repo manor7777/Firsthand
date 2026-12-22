@@ -81,7 +81,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val accent by vm.accent.collectAsStateWithLifecycle()
             val mode by vm.themeMode.collectAsStateWithLifecycle()
-            FirsthandTheme(accent, mode) { AppRoot(vm) }
+            val corners by vm.corners.collectAsStateWithLifecycle()
+            FirsthandTheme(accent, mode, corners) { AppRoot(vm) }
         }
     }
 }
