@@ -17,11 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: clip, app: "", gpu: swiftshader_indirect, api: 34 }
-          - { name: img, app: "", gpu: swiftshader_indirect, api: 34 }
-          - { name: grad, app: "", gpu: swiftshader_indirect, api: 34 }
-          - { name: dots, app: "", gpu: swiftshader_indirect, api: 34 }
-          - { name: pager, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: noborder, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: two, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: rect, app: "", gpu: swiftshader_indirect, api: 34 }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4

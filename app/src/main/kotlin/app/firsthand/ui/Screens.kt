@@ -21,6 +21,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.*
@@ -160,13 +162,16 @@ private fun LeadCarousel(stories: List<Story>, label: (Story) -> String, onHide:
     val palette = LocalPalette.current
     val accent = Color(palette.accentOnImage)
     val light = Color(0xFFF6F2EA)
-    Box(Modifier.fillMaxWidth().height(310.dp).then(if (DiagOff == "clip") Modifier else Modifier.panel())) {
+    Box(Modifier.fillMaxWidth().height(310.dp).then(if (DiagOff == "noborder") Modifier.clip(MaterialTheme.shapes.medium) else Modifier.panel())) {
         val page: @Composable (Int) -> Unit = page@{ p ->
             val s = stories.getOrNull(p) ?: return@page
             Box(Modifier.fillMaxSize().clickable { onOpen(p) }) {
                 Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(accent.copy(alpha = 0.35f).compositeOver(Color.Black), Color.Black))))
                 if (DiagOff != "img") s.imageUrl?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                if (DiagOff != "grad") Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 0.2f to Color.Transparent, 0.62f to Color.Black.copy(alpha = 0.72f), 1f to Color.Black.copy(alpha = 0.92f))))
+                val fade = if (DiagOff == "two") Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.92f)))
+                    else Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.35f), 0.2f to Color.Transparent, 0.62f to Color.Black.copy(alpha = 0.72f), 1f to Color.Black.copy(alpha = 0.92f))
+                if (DiagOff == "rect") Canvas(Modifier.matchParentSize()) { drawRoundRect(fade, cornerRadius = CornerRadius(2.dp.toPx())) }
+                else Box(Modifier.matchParentSize().background(fade))
                 Column(Modifier.align(Alignment.BottomStart).padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(label(s).uppercase(), color = accent, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp))
