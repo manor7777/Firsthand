@@ -1,78 +1,67 @@
 name: Screenshots
-# Boots an Android emulator, installs a debug build, tours the main screens and commits the screenshots to docs/screenshots,
-# then updates the screenshots section of README.md. Run it by hand (Actions > Screenshots > Run workflow) after UI changes.
-# The pictures show whatever news is live at the time, from the sources the tour adds (BBC News by default, plus one added source).
+# TEMP diagnosis version: compares the old and new app on the emulator. Restored before merging.
 on:
   workflow_dispatch:
     inputs:
       theme:
-        description: "Theme for the screenshots"
         type: choice
         options: [dark, light]
         default: dark
-
 permissions:
-  contents: write
-
+  contents: read
 jobs:
   shoot:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: old, app: 3e7c04e, gpu: swiftshader_indirect, api: 34 }
+          - { name: new, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: new-angle, app: "", gpu: swangle_indirect, api: 34 }
+          - { name: new-31, app: "", gpu: swiftshader_indirect, api: 33 }
+    name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Old app code
+        if: matrix.app != ''
+        run: git checkout ${{ matrix.app }} -- app && git clean -fdq app && git diff --cached --name-only --diff-filter=A | head; git rm -rq --cached app; git checkout ${{ matrix.app }} -- app; rm -f app/src/main/kotlin/app/firsthand/ui/{Kit,Pull,Palette,ImageViewer}.kt app/src/main/kotlin/app/firsthand/data/PictureFile.kt app/src/main/kotlin/app/firsthand/platform/SavePicture.kt app/src/main/res/values-night/colors.xml
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build debug APK
-        run: ./gradlew assembleDebug
-      - name: Enable KVM (hardware acceleration for the emulator)
+      - run: ./gradlew assembleDebug && ./gradlew --stop
+      - run: pip install --quiet pillow
+      - name: KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Take screenshots on an emulator
+      - name: Tour
+        timeout-minutes: 13
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          THEME: ${{ inputs.theme }}
+        env: { THEME: dark }
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-snapshot -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back none
           script: bash tools/screenshots/shoot.sh app/build/outputs/apk/debug/app-debug.apk docs/screenshots
-      - name: Shrink the images
-        run: |
-          pip install --quiet pillow
-          python3 tools/screenshots/shrink.py
-          ls -la docs/screenshots
-      - name: TEMP print check pictures
+      - name: Print
         if: always()
         run: |
+          sudo dmesg | tail -15
           python3 - <<'PY'
-          import glob,io,base64,os
+          import glob,io,base64,os,time
           from PIL import Image
-          for f in sorted(glob.glob("/tmp/dumps/*.png")+glob.glob("docs/screenshots/*.png")):
-              im=Image.open(f).convert("RGB"); im=im.resize((432,int(im.height*432/im.width))); b=io.BytesIO(); im.save(b,"JPEG",quality=72)
+          for f in sorted(glob.glob("/tmp/dumps/*.png")+[g for g in glob.glob("docs/screenshots/*.png") if time.time()-os.path.getmtime(g)<840]):
+              try: im=Image.open(f).convert("RGB")
+              except Exception as e: print("bad",f,e); continue
+              im=im.resize((432,int(im.height*432/im.width))); b=io.BytesIO(); im.save(b,"JPEG",quality=72)
               t=base64.b64encode(b.getvalue()).decode()
               for i in range(0,len(t),4000): print("PIC",os.path.basename(f),t[i:i+4000])
           PY
           cat /tmp/dumps/crash.txt || true
-      - name: Keep the raw run (screenshots and any screen dumps) for debugging
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: screenshots-run
-          path: |
-            docs/screenshots
-            /tmp/dumps
-          if-no-files-found: ignore
-      - name: Update the README
-        run: python3 tools/screenshots/update_readme.py
-      - name: Commit
-        run: |
-          git config user.name "screenshots-bot"; git config user.email "screenshots-bot@users.noreply.github.com"
-          git add docs/screenshots README.md
-          git commit -m "Update screenshots [skip ci]" || exit 0
-          for i in 1 2 3; do git pull --rebase origin "${GITHUB_REF_NAME}" && git push && break; sleep 3; done
