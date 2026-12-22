@@ -210,7 +210,8 @@ fun TextTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modif
                 Modifier.heightIn(min = 46.dp)
                     .onPlaced { c ->
                         val l = c.positionInParent().x
-                        spots[i] = (l + tabPad) to (l + c.size.width - tabPad)
+                        val spot = (l + tabPad) to (l + c.size.width - tabPad)
+                        if (spots[i] != spot) spots[i] = spot // writing an unchanged value would redraw the row for ever
                     }
                     .selectable(i == sel, interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { onSelect(i) }
                     .padding(horizontal = TabPad, vertical = 10.dp),

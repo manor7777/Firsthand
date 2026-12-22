@@ -17,9 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: old, app: 3e7c04e, gpu: swiftshader_indirect, api: 34 }
           - { name: new, app: "", gpu: swiftshader_indirect, api: 34 }
-          - { name: new-angle, app: "", gpu: swangle_indirect, api: 34 }
           - { name: new-31, app: "", gpu: swiftshader_indirect, api: 33 }
     name: ${{ matrix.name }}
     steps:

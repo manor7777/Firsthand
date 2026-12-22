@@ -91,10 +91,13 @@ fun StoryCard(s: Story, big: Boolean, onClick: () -> Unit) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) { Titles(s, big = true, read = read) }
             }
         } else {
-            Row(Modifier.height(IntrinsicSize.Min).heightIn(min = 116.dp)) {
-                Column(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 13.dp)) { Titles(s, big = false, read = read) }
-                // The photo takes the height of the words, whatever its own shape.
-                s.imageUrl?.let { url -> Box(Modifier.width(112.dp).fillMaxHeight()) { Photo(url, Modifier.matchParentSize(), dim = read) } }
+            // The words set the card's height and the photo is laid over the space kept for it. Don't size this with IntrinsicSize: asking
+            // a photo for its intrinsic height makes Coil decode it at full size, which filled the graphics memory.
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = 116.dp).padding(start = 14.dp, top = 13.dp, bottom = 13.dp, end = if (s.imageUrl != null) 126.dp else 14.dp),
+            ) { Titles(s, big = false, read = read) }
+            s.imageUrl?.let { url ->
+                Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterEnd) { Photo(url, Modifier.width(112.dp).fillMaxHeight(), dim = read) }
             }
         }
     }
