@@ -52,9 +52,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** What is shown and loaded: the follows, minus BBC's while BBC is off and Everywhere keywords while Everywhere is off. */
     val categories: StateFlow<List<String>> = combine(follows, bbcEnabled, everywhereOn) { f, on, ew -> f.filter { (on || !Categories.isBbc(it)) && (ew || !Categories.isEverywhere(it)) } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, listOf("World", "Tech", "Sport", "Science"))
-    val accent = prefs.accent.stateIn(viewModelScope, SharingStarted.Eagerly, "dynamic")
+    val accent = prefs.accent.stateIn(viewModelScope, SharingStarted.Eagerly, app.firsthand.ui.DEFAULT_ACCENT)
+    val corners = prefs.corners.stateIn(viewModelScope, SharingStarted.Eagerly, "square")
+    fun setCorners(v: String) { viewModelScope.launch { prefs.setCorners(v) } }
     val themeMode = prefs.theme.stateIn(viewModelScope, SharingStarted.Eagerly, "system")
-    fun setAccent(v: String) { viewModelScope.launch { prefs.setAccent(v) } }
+    fun setAccent(v: String) { viewModelScope.launch { prefs.setAccent(v); StoriesWidget.restyle(getApplication(), v) } }
     fun setThemeMode(v: String) { viewModelScope.launch { prefs.setTheme(v) } }
     private val barOrderStored = prefs.barOrder.stateIn(viewModelScope, SharingStarted.Eagerly, BarOrder.default)
     /** The bottom bar's buttons in the user's order. */
@@ -323,12 +325,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val favorites: List<Story> = emptyList(),
         val hideRead: Boolean = false, val readerScale: Int = 100, val readerSpacing: Int = 120, val readerSerif: Boolean = false,
         val digestEnabled: Boolean = false, val digestHour: Int = 8, val homeMode: String = Prefs.HOME_SOURCES,
+        val corners: String = "square",
     )
 
     fun exportJson(): String = kotlinx.serialization.json.Json { prettyPrint = true }
         .encodeToString(SettingsExport.serializer(), SettingsExport(1, follows.value, accent.value, themeMode.value, alertOnlyFollows.value, alertMode.value, alertInterval.value, blockedAuthors.value, sourceEntries.value, bbcEnabled.value, blockedTerms.value,
             alertBreaking.value, alertOffSources.value, alertCategories.value, alertKeywords.value, quietEnabled.value, quietStart.value, quietEnd.value, barOrderStored.value, readAnySite.value, blockedPublishers.value, searchEverywhere.value, everywhereOn.value, favoritesStored.value,
-            hideRead.value, readerScale.value, readerSpacing.value, readerSerif.value, digestEnabled.value, digestHour.value, homeMode.value))
+            hideRead.value, readerScale.value, readerSpacing.value, readerSerif.value, digestEnabled.value, digestHour.value, homeMode.value, corners.value))
 
     /** Validates then applies an exported settings file. Returns false if it isn't one. */
     fun importJson(text: String): Boolean = runCatching {
@@ -360,6 +363,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             prefs.setReader(e.readerScale, e.readerSpacing, e.readerSerif)
             prefs.setDigest(e.digestEnabled, e.digestHour)
             prefs.setHomeMode(e.homeMode)
+            prefs.setCorners(if (e.corners == "soft") "soft" else "square")
+            StoriesWidget.restyle(getApplication(), accent)
             // The imported interval and digest time only take effect once the background checks are re-armed with them.
             Alerts.schedule(getApplication(), prefs.alertEnabled.first(), prefs.alertInterval.first())
             Digest.schedule(getApplication(), prefs.digestEnabled.first(), prefs.digestHour.first())
@@ -377,6 +382,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _top = MutableStateFlow<List<Story>>(emptyList())
     private val _refreshing = MutableStateFlow(false)
     val refreshing = _refreshing.asStateFlow()
+    /** True when nothing could be fetched in the last refresh (offline): what is showing is what was saved. */
+    private val _refreshFailed = MutableStateFlow(false)
+    val refreshFailed = _refreshFailed.asStateFlow()
+    /** Stories that came in with the last refresh (not the first one of the session, when everything is new): marked NEW. */
+    private val _newUrls = MutableStateFlow<Set<String>>(emptySet())
+    val newUrls = _newUrls.asStateFlow()
+    private fun loadedUrls(): Set<String> =
+        (_home.value.breaking + _home.value.mostRead + _byCat.value.values.flatten()).mapTo(HashSet()) { it.url }
     private val _blocks = MutableStateFlow<Map<String, List<Block>>>(emptyMap())
     val blocks = _blocks.asStateFlow()
     private val _articleTopics = MutableStateFlow<Map<String, List<TopicRef>>>(emptyMap())
@@ -651,6 +664,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshWith(bbc: Boolean, cats: List<String>) = viewModelScope.launch {
         _refreshing.value = true
         lastRefresh = System.currentTimeMillis()
+        val began = lastRefresh
+        val before = loadedUrls()
         _readSnapshot.value = readUrls.value
         try {
             if (bbc) {
@@ -668,6 +683,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             loadEverywhereHome()
             loadEverywhereFeed()
+            if (before.isNotEmpty()) _newUrls.value = loadedUrls() - before
+            _refreshFailed.value = repo.lastFailAt >= began && repo.lastOkAt < began
             _byCat.value.values.forEach { resolveGoogle(it.filter { s -> s.source != null }) }
         } finally {
             _refreshing.value = false

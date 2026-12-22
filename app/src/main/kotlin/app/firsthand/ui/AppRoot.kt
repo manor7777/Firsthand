@@ -24,7 +24,6 @@ import app.firsthand.data.Categories
 import app.firsthand.data.DeepLinks
 import app.firsthand.platform.ExternalBrowser
 import app.firsthand.data.Story
-import dev.chrisbanes.haze.HazeState
 
 /** Full-screen pages opened over the tabs. Kept as a stack so back returns one step at a time (article -> writer -> article). */
 internal sealed interface Screen {
@@ -47,13 +46,15 @@ internal class Navigation : ViewModel() {
 
 @Composable
 fun AppRoot(vm: AppViewModel = viewModel()) {
-    val hz = remember { HazeState() }
     var picked by rememberSaveable { mutableStateOf<Tab?>(null) } // null until the user taps a tab: then the Settings choice decides
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     val accent by vm.accent.collectAsStateWithLifecycle()
     val mode by vm.themeMode.collectAsStateWithLifecycle()
+    val corners by vm.corners.collectAsStateWithLifecycle()
+    val refreshFailed by vm.refreshFailed.collectAsStateWithLifecycle()
+    val newUrls by vm.newUrls.collectAsStateWithLifecycle()
     val barIds by vm.barOrder.collectAsStateWithLifecycle()
     val tipSeen by vm.barTipSeen.collectAsStateWithLifecycle()
     val readAny by vm.readAnySite.collectAsStateWithLifecycle()
@@ -148,7 +149,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     val readingTimes = remember(blocks) { blocks.mapNotNull { (url, b) -> app.firsthand.data.ReadingTime.ofBlocks(b)?.let { url to it } }.toMap() }
     CompositionLocalProvider(
         LocalShowSource provides showSource, LocalOpenLink provides openLink,
-        LocalReadUrls provides readUrls, LocalAlsoCovered provides alsoCovered, LocalReadingTimes provides readingTimes,
+        LocalReadUrls provides readUrls, LocalNewUrls provides newUrls, LocalAlsoCovered provides alsoCovered, LocalReadingTimes provides readingTimes,
         LocalOpenStories provides open, LocalReaderStyle provides ReaderStyle(rScale / 100f, rSpacing / 100f, rSerif),
     ) {
     // Whatever sits under the top screen stays composed (to keep scroll positions) but is hidden from the semantics tree. Android's
@@ -159,23 +160,23 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
     Box(Modifier.fillMaxSize().tapHaptics(hapticView)) {
         Surface(Modifier.fillMaxSize().then(if (underReader) hideUnder else Modifier), color = MaterialTheme.colorScheme.surface) {
             when {
-                searching -> SearchScreen(hz, query, pool, hits, vm::search, open, everywhere, vm::setSearchEverywhere, everywhereOn)
-                tab == Tab.MyNews -> MyNewsScreen(hz, cats, topics, sources, bbcOn, vm::setCategories, open, everywhereOn = everywhereOn, hideRead = hideRead, onHideRead = vm::setHideRead) { settingsOpen = true }
-                tab == Tab.Favorites -> FavoritesScreen(hz, favorites, open, vm::toggleFavorite) { settingsOpen = true }
+                searching -> SearchScreen(query, pool, hits, vm::search, open, everywhere, vm::setSearchEverywhere, everywhereOn)
+                tab == Tab.MyNews -> MyNewsScreen(cats, topics, sources, bbcOn, vm::setCategories, open, everywhereOn = everywhereOn, hideRead = hideRead, onHideRead = vm::setHideRead,
+                    refreshing = refreshing, failed = refreshFailed, onRefresh = { vm.refresh() }) { settingsOpen = true }
+                tab == Tab.Favorites -> FavoritesScreen(favorites, open, vm::toggleFavorite) { settingsOpen = true }
                 // Everywhere as home: For you built from publishers worldwide, by what you follow (no BBC sections or From everywhere).
                 everywhereOn && homeMode == app.firsthand.data.Prefs.HOME_EVERYWHERE -> HomeScreen(
-                    hz, emptyList(), emptyList(), everywhereForYou, false, refreshing || everywhereLoading, vm::refresh, open,
+                    emptyList(), emptyList(), everywhereForYou, false, refreshing || everywhereLoading, refreshFailed, { vm.refresh() }, open,
                     title = "Everywhere", everywhereHome = true, hideRead = hideRead, onHideRead = vm::setHideRead, onDismiss = vm::dismiss,
                 ) { settingsOpen = true }
                 else -> HomeScreen(
-                    hz, home.breaking, home.mostRead, forYou, bbcOn, refreshing, vm::refresh, open, everywhere = everywhereHome,
+                    home.breaking, home.mostRead, forYou, bbcOn, refreshing, refreshFailed, { vm.refresh() }, open, everywhere = everywhereHome,
                     hideRead = hideRead, onHideRead = vm::setHideRead, onDismiss = vm::dismiss,
                 ) { settingsOpen = true }
             }
         }
-        // No blur band behind the bar: only the rounded dock itself is frosted, so stories show through around it.
-        GlassDock(
-            hz, bar, tab, searching, query,
+        BottomBar(
+            bar, tab, searching, query,
             onTab = { picked = it }, onSearch = { searching = true }, onReorder = { l -> vm.setBarOrder(l.map { it.id }) },
             onExit = { searching = false; query = "" }, onQuery = { query = it },
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -183,7 +184,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
         // Undo for a story just swiped away from For you, just above the bar; it goes by itself after a few seconds.
         lastDismissed?.let { gone ->
             LaunchedEffect(gone.url) { kotlinx.coroutines.delay(5_000); if (vm.lastDismissed.value == gone) vm.lastDismissed.value = null }
-            if (!searching && !settingsOpen && stack.isEmpty()) UndoBar(hz, gone.title, vm::undoDismiss, Modifier.align(Alignment.BottomCenter))
+            if (!searching && !settingsOpen && stack.isEmpty()) UndoBar(gone.title, vm::undoDismiss, Modifier.align(Alignment.BottomCenter))
         }
         if (!tipSeen && !searching && !settingsOpen && stack.isEmpty()) BarTip(vm::dismissBarTip)
         // Every page in the stack stays composed (so going back keeps scroll/swipe position); only the top one handles back.
@@ -231,7 +232,7 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
             }
         }
         AnimatedVisibility(settingsOpen, enter = slideInHorizontally { it }, exit = slideOutHorizontally { it }) {
-            SettingsScreen(accent, mode, vm::setAccent, vm::setThemeMode, vm::resetBarOrder, vm::exportJson, vm::importJson, alerts, updates,
+            SettingsScreen(accent, mode, corners, vm::setAccent, vm::setThemeMode, vm::setCorners, vm::resetBarOrder, vm::exportJson, vm::importJson, alerts, updates,
                 BlockedUi(blocked, vm::unblockAuthor, blockedTerms, vm::addBlockedTerm, vm::removeBlockedTerm, blockedPubs, vm::addBlockedPublisher, vm::removeBlockedPublisher), SourcesUi(sources, vm::addSource, vm::addCustomSource, vm::removeSource, bbcOn, vm::setBbcEnabled, readAny, vm::setReadAnySite, everywhereOn, vm::setEverywhereOn, homeMode, vm::setHomeMode),
                 reader = ReaderUi(rScale, rSpacing, rSerif, vm::setReader)) { settingsOpen = false }
         }
@@ -241,15 +242,15 @@ fun AppRoot(vm: AppViewModel = viewModel()) {
 
 /** "Story hidden · Undo", floating just above the bottom bar after a card is swiped away. */
 @Composable
-private fun UndoBar(hz: HazeState, title: String, onUndo: () -> Unit, modifier: Modifier = Modifier) {
+private fun UndoBar(title: String, onUndo: () -> Unit, modifier: Modifier = Modifier) {
     androidx.compose.foundation.layout.Row(
-        modifier.padding(horizontal = 24.dp)
-            .padding(bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 96.dp)
-            .glass(hz, androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(start = 18.dp, end = 6.dp),
+        modifier.padding(horizontal = Gutter)
+            .padding(bottom = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + BarHeight + 12.dp)
+            .panel(MaterialTheme.colorScheme.surfaceContainerHighest).padding(start = 16.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         androidx.compose.material3.Text(
-            "Hidden: $title", Modifier.weight(1f, fill = false).padding(vertical = 12.dp), maxLines = 1,
+            "Hidden: $title", Modifier.weight(1f).padding(vertical = 12.dp), maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )

@@ -1,6 +1,15 @@
 package app.firsthand.ui
 
 import android.annotation.SuppressLint
+import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
 import android.webkit.WebView
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
@@ -17,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import app.firsthand.platform.ExternalBrowser
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.unit.dp
@@ -26,7 +34,6 @@ import androidx.activity.compose.BackHandler
 import app.firsthand.data.Block
 import app.firsthand.data.Author
 import app.firsthand.data.ArticleInfo
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -54,8 +61,6 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Stop
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 
 /** Native article reader: swipe left/right between stories in the list you opened it from. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -73,7 +78,6 @@ fun ArticlePager(
     retry: (Story) -> Unit = {},
 ) {
     BackHandler(enabled = isTop, onBack = onClose)
-    val hz = remember { HazeState() }
     val pager = rememberPagerState(start) { stories.size }
     val ctx = LocalContext.current
     val view = LocalView.current
@@ -85,10 +89,20 @@ fun ArticlePager(
     // Selected text can be copied, shared or blocked as a keyword; the menu hands the text here.
     var blockText by remember { mutableStateOf<String?>(null) }
     val toolbar = remember(view) { FirsthandTextToolbar(view) { blockText = it } }
-    CompositionLocalProvider(LocalTextToolbar provides toolbar) {
+    // A tapped picture opens full screen (pinch to zoom, save), along with the story's other pictures.
+    var viewing by rememberSaveable { mutableStateOf<String?>(null) }
+    val current = stories[pager.currentPage.coerceIn(0, stories.lastIndex)]
+    val read = remember { mutableStateMapOf<Int, Float>() } // how far down each page is, 0..1
+    CompositionLocalProvider(LocalTextToolbar provides toolbar, LocalOpenImage provides { viewing = it }) {
     Surface(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize()) {
-            HorizontalPager(pager, Modifier.fillMaxSize().haze(hz), beyondViewportPageCount = 1) { p ->
+        Column(Modifier.fillMaxSize()) {
+            val saved = current.url in favorites
+            ReaderBar(
+                "${pager.currentPage + 1} / ${stories.size}", { read[pager.currentPage] ?: 0f }, onClose,
+                speaking = speaker.speaking, onListen = { if (speaker.speaking) speaker.stop() else speaker.speak(spokenText(current, blocks[current.url])) },
+                saved = saved, onFavorite = { onFavorite(current) }, onShare = { shareStory(ctx, current) },
+            )
+            HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = 1) { p ->
                 val s = stories[p]
                 LaunchedEffect(s.url) { if (DeepLinks.parse(s.url) is DeepLinks.Link.Video) video.load(s) else load(s) }
                 CompositionLocalProvider(LocalPageVisible provides (pager.currentPage == p && isTop), LocalPageUrl provides s.url) {
@@ -97,36 +111,13 @@ fun ArticlePager(
                         s.isLive -> LivePage(s, live[s.url], loadLive, pager.currentPage == p)
                         DeepLinks.parse(s.url) is DeepLinks.Link.Video ->
                             VideoPage(s, video, pager.currentPage == p && isTop, follows, onTopic)
-                        else -> ArticlePage(s, blocks[s.url], topics[s.url].orEmpty(), follows, info[s.url], onAuthor, onTopic) { retry(s) }
+                        else -> ArticlePage(s, blocks[s.url], topics[s.url].orEmpty(), follows, info[s.url], onAuthor, onTopic, onProgress = { read[p] = it }) { retry(s) }
                     }
                 }
                 }
             }
-            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClose, Modifier.glass(hz)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                Spacer(Modifier.weight(1f))
-                Box(Modifier.height(40.dp).glass(hz).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                    Text("${pager.currentPage + 1} / ${stories.size}", style = MaterialTheme.typography.labelLarge)
-                }
-                Spacer(Modifier.width(8.dp))
-                val current = stories[pager.currentPage.coerceIn(0, stories.lastIndex)]
-                Box(
-                    Modifier.size(40.dp).glass(hz).tap { if (speaker.speaking) speaker.stop() else speaker.speak(spokenText(current, blocks[current.url])) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(if (speaker.speaking) Icons.Filled.Stop else Icons.Filled.Headphones, if (speaker.speaking) "Stop reading aloud" else "Listen", Modifier.size(20.dp))
-                }
-                Spacer(Modifier.width(8.dp))
-                val saved = current.url in favorites
-                Box(Modifier.size(40.dp).glass(hz).tap { onFavorite(current) }, contentAlignment = Alignment.Center) {
-                    Icon(if (saved) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, if (saved) "Remove from favourites" else "Add to favourites", Modifier.size(20.dp), tint = if (saved) MaterialTheme.colorScheme.primary else LocalContentColor.current)
-                }
-                Spacer(Modifier.width(8.dp))
-                Box(Modifier.size(40.dp).glass(hz).tap { shareStory(ctx, stories[pager.currentPage.coerceIn(0, stories.lastIndex)]) }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Share, "Share link", Modifier.size(20.dp))
-                }
-            }
         }
+        viewing?.let { url -> ImageViewer(storyImages(current, blocks[current.url], live[current.url]), url, current, enabled = isTop) { viewing = null } }
     }
     }
     blockText?.let { raw ->
@@ -142,7 +133,7 @@ fun ArticlePager(
                     else {
                         Text("Hide stories about it:")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            BlockScope.entries.forEach { sc -> FilterChip(scope == sc, { scope = sc }, { Text(sc.label) }) }
+                            BlockScope.entries.forEach { sc -> ChoiceChip(scope == sc, { scope = sc }, sc.label) }
                         }
                         Text(
                             if (scope == BlockScope.Subject) "Subject: it's in the headline or topic tags, so the story is about it."
@@ -165,6 +156,61 @@ fun ArticlePager(
     }
 }
 
+/** The reader's docked top bar: back, place in the list, listen, save, share, and a thin line showing how far down the story you are. */
+@Composable
+private fun ReaderBar(
+    place: String, progress: () -> Float, onClose: () -> Unit, speaking: Boolean, onListen: () -> Unit,
+    saved: Boolean, onFavorite: () -> Unit, onShare: () -> Unit,
+) {
+    val line = MaterialTheme.colorScheme.outlineVariant
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        Modifier.fillMaxWidth().background(Color(LocalPalette.current.bar)).drawBehind {
+            drawRect(line, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
+            drawRect(accent, Offset(0f, size.height - 2.dp.toPx()), Size(size.width * progress(), 2.dp.toPx()))
+        }.statusBarsPadding().padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SquareButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onClick = onClose)
+        Text(place, Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        SquareButton(if (speaking) Icons.Filled.Stop else Icons.Filled.Headphones, if (speaking) "Stop reading aloud" else "Listen", on = speaking, onClick = onListen)
+        SquareButton(if (saved) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, if (saved) "Remove from favourites" else "Add to favourites", on = saved, onClick = onFavorite)
+        SquareButton(Icons.Filled.Share, "Share link", onClick = onShare)
+    }
+}
+
+/** Opens a picture of the story full screen; provided by [ArticlePager]. */
+internal val LocalOpenImage = compositionLocalOf<(String) -> Unit> { {} }
+
+/** A picture that opens full screen when tapped. */
+@Composable
+private fun TapImage(url: String, caption: String?, modifier: Modifier, scale: ContentScale) {
+    val open = LocalOpenImage.current
+    AsyncImage(url, caption, modifier.clickable(onClickLabel = "View picture") { open(url) }, contentScale = scale)
+}
+
+/** The lead picture shown at the top of a story, given its text: none when it opens with a video. */
+private fun heroOf(s: Story, blocks: List<Block>?): String? =
+    if (blocks?.firstOrNull() is Block.Video) null else (leadDuplicate(s.imageUrl, blocks)?.value as? Block.Image)?.url ?: s.imageUrl
+
+/** Every picture in a story with its caption, in reading order, for the full-screen viewer. */
+internal fun storyImages(s: Story, blocks: List<Block>?, posts: List<LivePost>?): List<Block.Image> {
+    val body = (blocks.orEmpty() + posts.orEmpty().flatMap { it.blocks }).filterIsInstance<Block.Image>()
+    val hero = heroOf(s, blocks)?.takeIf { h -> !s.isLive && body.none { it.url == h } }?.let { Block.Image(it, null) }
+    return (listOfNotNull(hero) + body).distinctBy { it.url }
+}
+
+/** How far down [this] list is, 0 to 1, counting part-scrolled rows so it moves smoothly. */
+private fun LazyListState.progress(): Float {
+    val info = layoutInfo
+    val first = info.visibleItemsInfo.firstOrNull() ?: return 0f
+    if (!canScrollForward) return if (canScrollBackward) 1f else 0f
+    val end = info.visibleItemsInfo.last()
+    val top = first.index + (info.viewportStartOffset - first.offset).toFloat() / first.size.coerceAtLeast(1)
+    val left = info.totalItemsCount - end.index - 1 + (end.offset + end.size - info.viewportEndOffset).toFloat() / end.size.coerceAtLeast(1)
+    return (top / (top + left).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+}
+
 /** Shares the story's headline and link through Android's share sheet. */
 private fun shareStory(ctx: Context, s: Story) {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain")
@@ -177,6 +223,7 @@ private fun shareStory(ctx: Context, s: Story) {
 private fun ArticlePage(
     s: Story, blocks: List<Block>?, topics: List<TopicRef>, follows: List<String>,
     info: ArticleInfo?, onAuthor: (Author) -> Unit, onTopic: (TopicRef) -> Unit,
+    onProgress: (Float) -> Unit = {},
     onRetry: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
@@ -185,16 +232,19 @@ private fun ArticlePage(
     // for links) and as the first body image. Match them by file ID and show it once, preferring the clean body copy.
     val dup = leadDuplicate(s.imageUrl, blocks)
     val lead = blocks?.firstOrNull() as? Block.Video
-    val hero = if (lead != null) null else (dup?.value as? Block.Image)?.url ?: s.imageUrl
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 48.dp)) {
+    val hero = heroOf(s, blocks)
+    val list = rememberLazyListState()
+    val report by rememberUpdatedState(onProgress)
+    LaunchedEffect(list) { snapshotFlow { list.progress() }.collect { report(it) } }
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 48.dp)) {
         item {
-            if (lead != null) { Spacer(Modifier.height(readerTopInset())); VideoBlockView(lead, s.url) }
-            else hero?.let { AsyncImage(it, null, Modifier.fillMaxWidth().height(260.dp), contentScale = ContentScale.Crop) } ?: Spacer(Modifier.height(readerTopInset()))
+            if (lead != null) VideoBlockView(lead, s.url)
+            else hero?.let { TapImage(it, null, Modifier.fillMaxWidth().height(240.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest), ContentScale.Crop) }
         }
         item {
             Column(Modifier.padding(20.dp, 18.dp, 20.dp, 4.dp)) {
-                Text(s.title, style = rs.apply(MaterialTheme.typography.headlineMedium, body = false), fontWeight = FontWeight.Bold)
-                Text(listOf(s.sourceName, s.sectionName).filter { it.isNotBlank() }.joinToString(" · "), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                Text(listOf(s.sourceName, s.sectionName).filter { it.isNotBlank() }.joinToString(" · "), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                Text(s.title, Modifier.padding(top = 8.dp), style = rs.apply(MaterialTheme.typography.headlineMedium.copy(letterSpacing = (-0.4).sp), body = false))
                 info?.authors?.forEach { a -> BylineRow(a) { onAuthor(a) } }
                 val minutes = blocks?.let(ReadingTime::ofBlocks)?.let(ReadingTime::label)
                 listOfNotNull(dateLine(info), minutes).joinToString(" \u00B7 ").takeIf { it.isNotEmpty() }?.let {
@@ -203,15 +253,15 @@ private fun ArticlePage(
             }
         }
         when {
-            blocks == null -> item { Box(Modifier.fillMaxWidth().padding(32.dp), Alignment.Center) { CircularProgressIndicator() } }
+            blocks == null -> item { Loading() }
             blocks.isEmpty() -> item {
                 // Parser found nothing (page format changed or offline): show the RSS summary and a link out.
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(s.summary, style = MaterialTheme.typography.bodyLarge)
                     Text(if (info?.paywalled == true) "This story is behind the publisher's paywall." else "Full text isn't available in-app for this story. If you were offline, try again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton({ ExternalBrowser.open(ctx, s.openUrl ?: s.url) }) { Text("Open original") }
-                        if (info?.paywalled != true) OutlinedButton(onRetry) { Text("Try again") }
+                        SolidButton({ ExternalBrowser.open(ctx, s.openUrl ?: s.url) }) { Text("Open original") }
+                        if (info?.paywalled != true) LineButton(onRetry) { Text("Try again") }
                     }
                 }
             }
@@ -246,14 +296,11 @@ internal fun leadDuplicate(lead: String?, blocks: List<Block>?): IndexedValue<Bl
 @Composable
 internal fun TopicChips(topics: List<TopicRef>, follows: List<String>, onOpen: (TopicRef) -> Unit) {
     Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("RELATED TOPICS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Eyebrow("Related topics")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             topics.forEach { t ->
                 val followed = Categories.topicFollow(t.id, t.name) in follows
-                if (followed) AssistChip(
-                    onClick = { onOpen(t) }, label = { Text(t.name) }, modifier = Modifier.padding(bottom = 4.dp),
-                    leadingIcon = { Icon(Icons.Filled.Check, "Following", Modifier.size(18.dp)) },
-                ) else AssistChip(onClick = { onOpen(t) }, label = { Text(t.name) }, modifier = Modifier.padding(bottom = 4.dp))
+                TagChip(t.name, followed, Modifier.padding(bottom = 8.dp)) { onOpen(t) }
             }
         }
     }
@@ -263,13 +310,13 @@ internal fun TopicChips(topics: List<TopicRef>, follows: List<String>, onOpen: (
 @Composable
 internal fun BylineRow(a: Author, onClick: () -> Unit) {
     Surface(
-        onClick = onClick, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        onClick = onClick, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer, border = hairline(),
         modifier = Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(min = 56.dp),
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(Icons.Filled.Person, null, tint = MaterialTheme.colorScheme.primary)
             Column(Modifier.weight(1f)) {
-                Text(a.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(a.name, style = MaterialTheme.typography.titleMedium)
                 a.role?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Articles by ${a.name}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -326,9 +373,12 @@ internal fun BlockView(b: Block) {
                 style = rs.apply(MaterialTheme.typography.bodyLarge).copy(textDecoration = TextDecoration.Underline),
             )
         }
-        is Block.Heading -> Text(b.text, pad.padding(top = 10.dp), style = rs.apply(MaterialTheme.typography.titleLarge, body = false), fontWeight = FontWeight.Bold)
+        is Block.Heading -> Text(b.text, pad.padding(top = 10.dp), style = rs.apply(MaterialTheme.typography.titleLarge, body = false).copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
         is Block.Quote -> Text(b.text, pad, style = rs.apply(MaterialTheme.typography.titleMedium), color = MaterialTheme.colorScheme.primary)
-        is Block.Image -> AsyncImage(b.url, b.caption, Modifier.fillMaxWidth().padding(vertical = 8.dp), contentScale = ContentScale.FillWidth)
+        is Block.Image -> Column(Modifier.padding(vertical = 8.dp)) {
+            TapImage(b.url, b.caption, Modifier.fillMaxWidth(), ContentScale.FillWidth)
+            b.caption?.takeIf { it.isNotBlank() }?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
         is Block.Embed -> if (b.url.startsWith("https://www.instagram.com/")) InstagramEmbed(b.url) else InlineEmbed(b.url)
         is Block.Video -> VideoBlockView(b, LocalPageUrl.current)
     }
@@ -378,13 +428,6 @@ private fun InstagramEmbed(url: String) {
     )
 }
 
-/**
- * Space taken by the reader's floating back / counter / share buttons: the status bar (which varies by phone) plus the 48 dp
- * buttons and their padding. A page with no lead image starts below this, so its title never sits under the buttons.
- */
-@Composable
-internal fun readerTopInset(): androidx.compose.ui.unit.Dp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 72.dp
-
 /** Native live timeline: pinned posts first, newest next, re-polled every 30s while this page is on screen. */
 @Composable
 private fun LivePage(s: Story, posts: List<LivePost>?, loadLive: (Story) -> Unit, visible: Boolean) {
@@ -394,24 +437,27 @@ private fun LivePage(s: Story, posts: List<LivePost>?, loadLive: (Story) -> Unit
         while (true) { loadLive(s); delay(30_000) }
     }
     when {
-        posts == null -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
-        posts.isEmpty() -> Column(Modifier.fillMaxSize().padding(top = readerTopInset()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        posts == null -> Loading()
+        posts.isEmpty() -> Column(Modifier.fillMaxSize().padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // Format not recognised or nothing posted yet: keep it native (no website inside the app) and offer the original.
-            Text(s.title, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(s.title, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.headlineSmall)
             if (s.summary.isNotBlank()) Text(s.summary, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyLarge)
             Text("Live updates can't be shown in the app right now.", Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FilledTonalButton({ ExternalBrowser.open(ctx, s.openUrl ?: s.url) }, Modifier.padding(horizontal = 20.dp)) { Text("Open original") }
+            SolidButton({ ExternalBrowser.open(ctx, s.openUrl ?: s.url) }, Modifier.padding(horizontal = 20.dp)) { Text("Open original") }
         }
-        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = readerTopInset(), bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                Text(s.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("LIVE · updates every 30 s", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+                Text(s.title, style = MaterialTheme.typography.headlineSmall)
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Label("LIVE")
+                    Text("Updates every 30 s", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                }
             }
             items(posts, key = { it.id }) { p ->
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Box(Modifier.fillMaxWidth().panel()) {
                     Column(Modifier.padding(14.dp)) {
-                        Text((if (p.pinned) "PINNED · " else "") + (if (p.breaking) "BREAKING · " else "") + (p.time ?: ""), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        p.title?.let { Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp)) }
+                        Text((if (p.pinned) "PINNED · " else "") + (if (p.breaking) "BREAKING · " else "") + (p.time ?: ""), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        p.title?.let { Text(it, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp)) }
                         p.blocks.forEach { b -> BlockView(b) }
                     }
                 }

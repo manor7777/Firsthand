@@ -2,29 +2,29 @@ package app.firsthand.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.saveable.rememberSaveable
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 import app.firsthand.AppViewModel.UpdateState
 import app.firsthand.platform.ExternalBrowser
 import app.firsthand.update.UpdateChecker
@@ -39,8 +39,8 @@ import app.firsthand.data.Sources
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
-    accent: String, mode: String,
-    onAccent: (String) -> Unit, onMode: (String) -> Unit, onResetBar: () -> Unit,
+    accent: String, mode: String, corners: String,
+    onAccent: (String) -> Unit, onMode: (String) -> Unit, onCorners: (String) -> Unit, onResetBar: () -> Unit,
     exportJson: () -> String, importJson: (String) -> Boolean, alerts: AlertState, updates: UpdateUi, blocked: BlockedUi, sources: SourcesUi,
     reader: ReaderUi = ReaderUi(100, 120, false) { _, _, _ -> },
     onBack: () -> Unit,
@@ -59,27 +59,21 @@ fun SettingsScreen(
         }.getOrNull()?.let { if (importJson(it)) "Settings imported." else "That file isn't a Firsthand settings export." } ?: "Couldn't read that file."
     }
     BackHandlerCompat(onBack)
-    // Settings are grouped into glass tabs (the same sliding pill as Home) so it isn't one long list.
     val tabs = listOf("General", "Sources", "Links", "Blocking", "Alerts")
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val hz = remember { HazeState() }
-    val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    // Back button + title row and the tab pill, measured (from the top of the screen) so the blur band covers all of it.
-    var headerPx by remember { mutableIntStateOf(0) }
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val headerBottom = if (headerPx > 0) with(density) { headerPx.toDp() } else topInset + 116.dp
-    val headerH = headerBottom - topInset
     Surface(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            PageHeader("Settings", leading = { SquareButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onClick = onBack) })
+            TextTabs(tabs, tab, { tab = it })
             key(tab) { // each tab opens scrolled to the top
                 Column(
-                    Modifier.fillMaxSize().haze(hz).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)
-                        .padding(top = topInset + headerH + 8.dp, bottom = 32.dp).windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+                    Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)).verticalScroll(rememberScrollState())
+                        .padding(horizontal = Gutter).padding(top = 6.dp, bottom = 32.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     when (intArrayOf(4, 0, 1, 2, 3)[tab]) { // the pill order differs from the order the sections are written in below
                         0 -> {
-                    Heading("Everywhere")
+                    SectionCard("Everywhere") {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text("Search the whole web's news", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
@@ -90,8 +84,8 @@ fun SettingsScreen(
                     if (sources.everywhereOn) {
                         Text("Home page", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(sources.homeMode != app.firsthand.data.Prefs.HOME_EVERYWHERE, { sources.setHomeMode(app.firsthand.data.Prefs.HOME_SOURCES) }, { Text("Your sources") })
-                            FilterChip(sources.homeMode == app.firsthand.data.Prefs.HOME_EVERYWHERE, { sources.setHomeMode(app.firsthand.data.Prefs.HOME_EVERYWHERE) }, { Text("Everywhere") })
+                            ChoiceChip(sources.homeMode != app.firsthand.data.Prefs.HOME_EVERYWHERE, { sources.setHomeMode(app.firsthand.data.Prefs.HOME_SOURCES) }, "Your sources")
+                            ChoiceChip(sources.homeMode == app.firsthand.data.Prefs.HOME_EVERYWHERE, { sources.setHomeMode(app.firsthand.data.Prefs.HOME_EVERYWHERE) }, "Everywhere")
                         }
                         Text(
                             if (sources.homeMode == app.firsthand.data.Prefs.HOME_EVERYWHERE) "For you is built from publishers worldwide, tailored to what you follow: each topic you follow in My News (Tech, World, Sport...) reads that section of Google News, and keywords, BBC topics and local sections are searched across all publishers. Chips under the title narrow it to one of them. My News still shows your own sources."
@@ -99,7 +93,8 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Heading("News sources")
+                    }
+                    SectionCard("News sources") {
                     Text("Add publishers that offer RSS feeds: local papers, national titles, world news. Their sections appear in My News under the publisher's name, and their writers can be followed or blocked like BBC ones.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (!sources.bbcOn && sources.added.isEmpty()) Text("No sources added. Pick one below.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (sources.bbcOn) SourceRow("BBC News", "Default source · Home headlines, topics, writers, search and alerts", sources.removeBbc)
@@ -129,15 +124,16 @@ fun SettingsScreen(
                     OutlinedTextField(feedUrl, { feedUrl = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Or add any RSS feed address") },
                         placeholder = { Text("https://example.com/feed.xml") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                     OutlinedTextField(feedName, { feedName = it.take(80) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Name (optional)") })
-                    Button(
+                    SolidButton(
                         { checking = true; feedMsg = null
                             sources.addCustom(feedUrl, feedName) { m -> feedMsg = m; checking = false; if (m.startsWith("Added")) { feedUrl = ""; feedName = "" } } },
                         enabled = feedUrl.isNotBlank() && !checking,
                     ) { Text(if (checking) "Checking…" else "Add feed") }
                     feedMsg?.let { Text(it, color = if (it.startsWith("Added")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) }
+                    }
                         }
                         1 -> {
-                    Heading("Opening links")
+                    SectionCard("Opening links") {
                     Text("Open article links from BBC News and the publishers you've added (and Google share links to them) in Firsthand when you tap them elsewhere, such as in Google Discover. Android needs this switched on once: tap below, tap \"Add link\" and tick every address (the publishers' ones, plus share.google and search.app for links shared from Google). Android doesn't let unofficial apps switch this on themselves, and it only offers publishers you've added. If the official BBC News app is installed, turn its links off there. Feeds added by address can't be opened this way, but sharing one of their articles to Firsthand works.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f)) {
@@ -156,36 +152,39 @@ fun SettingsScreen(
                         }
                         Text(text, color = if (l.allOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                     }
-                    Button({ ExternalBrowser.openDefaultLinkSettings(ctx) }) { Text("Open link settings") }
+                    SolidButton({ ExternalBrowser.openDefaultLinkSettings(ctx) }) { Text("Open link settings") }
+                    }
                         }
                         2 -> {
-                    Heading("Blocked writers")
+                    SectionCard("Blocked writers") {
                     if (blocked.names.isEmpty()) Text("None. Block a writer from their page (tap their name under a headline).", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else {
                         Text("Articles they wrote or co-wrote are hidden everywhere.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         blocked.names.forEach { n ->
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text(n, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                                OutlinedButton({ blocked.unblock(n) }) { Text("Unblock") }
+                                LineButton({ blocked.unblock(n) }) { Text("Unblock") }
                             }
+                    }
                         }
                     }
-                    Heading("Blocked publishers")
+                    SectionCard("Blocked publishers") {
                     Text("Hide every story from a publisher, whether it comes from Everywhere search or a source you added. Use its name (Sky News) or website (skynews.com).", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     var publisher by remember { mutableStateOf("") }
                     var publisherMsg by remember { mutableStateOf<String?>(null) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(publisher, { publisher = it.take(80); publisherMsg = null }, Modifier.weight(1f), singleLine = true, label = { Text("Publisher, e.g. Sky News") })
-                        Button({ val m = blocked.addPublisher(publisher); if (m == null) publisher = "" else publisherMsg = m }, enabled = publisher.isNotBlank()) { Text("Block") }
+                        SolidButton({ val m = blocked.addPublisher(publisher); if (m == null) publisher = "" else publisherMsg = m }, enabled = publisher.isNotBlank()) { Text("Block") }
                     }
                     publisherMsg?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     blocked.publishers.forEach { n ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(n, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                            OutlinedButton({ blocked.removePublisher(n) }) { Text("Unblock") }
+                            LineButton({ blocked.removePublisher(n) }) { Text("Unblock") }
+                    }
                         }
                     }
-                    Heading("Blocked keywords")
+                    SectionCard("Blocked keywords") {
                     Text("Hide stories about something you don't want to see. Choose how strictly to match:", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Subject: the word is in the headline or the story's topic tags, so it's what the story is about. A story that only mentions it in passing stays.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Story: the word appears anywhere in the headline, summary or tags, even in passing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -194,9 +193,9 @@ fun SettingsScreen(
                     var keywordMsg by remember { mutableStateOf<String?>(null) }
                     OutlinedTextField(keyword, { keyword = it.take(60); keywordMsg = null }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Keyword or phrase, e.g. Justin Bieber") })
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BlockScope.entries.forEach { sc -> FilterChip(keywordScope == sc, { keywordScope = sc }, { Text(sc.label) }) }
+                        BlockScope.entries.forEach { sc -> ChoiceChip(keywordScope == sc, { keywordScope = sc }, sc.label) }
                         Spacer(Modifier.weight(1f))
-                        Button({ val m = blocked.addTerm(keyword, keywordScope); if (m == null) keyword = "" else keywordMsg = m }, enabled = keyword.isNotBlank()) { Text("Block") }
+                        SolidButton({ val m = blocked.addTerm(keyword, keywordScope); if (m == null) keyword = "" else keywordMsg = m }, enabled = keyword.isNotBlank()) { Text("Block") }
                     }
                     keywordMsg?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Blocking.parseAll(blocked.terms).forEach { rule ->
@@ -205,7 +204,8 @@ fun SettingsScreen(
                                 Text(rule.term, style = MaterialTheme.typography.bodyLarge)
                                 Text(if (rule.scope == BlockScope.Subject) "Subject: headline or tags" else "Story: headline, summary or tags", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            OutlinedButton({ blocked.removeTerm(rule.line) }) { Text("Remove") }
+                            LineButton({ blocked.removeTerm(rule.line) }) { Text("Remove") }
+                    }
                         }
                     }
                         }
@@ -213,68 +213,68 @@ fun SettingsScreen(
                     AlertsTab(alerts) { status = it }
                         }
                         else -> {
-                    Heading("Theme")
+                    SectionCard("Theme") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("system" to "System", "light" to "Light", "dark" to "Dark", "black" to "Black").forEach { (k, l) ->
-                            FilterChip(mode == k, { onMode(k) }, { Text(l) })
+                            ChoiceChip(mode == k, { onMode(k) }, l)
+                    }
                         }
                     }
                     if (mode == "black") Text("Dark, on pure black: the screen's pixels are off behind the page, which saves battery on OLED screens.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Heading("Reader text")
-                    ReaderTextSettings(reader)
-                    Heading("Bottom bar")
-                    Text("Press and hold a button in the bottom bar, then drag it to where you want it. The first button is your home page (the second one if Search is first).", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    FilledTonalButton(onResetBar) { Text("Reset button order") }
-                    Heading("Accent colour")
+                    SectionCard("Corners") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ChoiceChip(corners != CORNERS_SOFT, { onCorners(CORNERS_SQUARE) }, "Square")
+                        ChoiceChip(corners == CORNERS_SOFT, { onCorners(CORNERS_SOFT) }, "Soft")
+                    }
+                    Text("The corners of cards, buttons and pictures.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    SectionCard("Accent colour") {
+                    Text("Colours the highlights, and tints the page, cards and lines with it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Swatch("Wallpaper (Material You)", null, accent == "dynamic") { onAccent("dynamic") }
                         AccentPresets.forEach { (name, h) -> Swatch(name, parseAccent(h), accent.equals(h, true)) { onAccent(h) } }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(hex, { hex = it.take(7) }, Modifier.weight(1f), singleLine = true, label = { Text("Custom hex, e.g. #FF6A00") })
-                        FilledTonalButton({ if (parseAccent(hex) != null && Regex("#?[0-9A-Fa-f]{6}").matches(hex)) onAccent(if (hex.startsWith("#")) hex.uppercase() else "#" + hex.uppercase()) }) { Text("Apply") }
+                        LineButton({ if (parseAccent(hex) != null && Regex("#?[0-9A-Fa-f]{6}").matches(hex)) onAccent(if (hex.startsWith("#")) hex.uppercase() else "#" + hex.uppercase()) }) { Text("Apply") }
                     }
-                    Heading("Updates")
+                    }
+                    SectionCard("Reader text") {
+                    ReaderTextSettings(reader)
+                    }
+                    SectionCard("Bottom bar") {
+                    Text("Press and hold a button in the bottom bar, then drag it to where you want it. The first button is your home page (the second one if Search is first).", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LineButton(onResetBar) { Text("Reset button order") }
+                    }
+                    SectionCard("Updates") {
                     Text("Installed version ${updates.installedName}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     when (val u = updates.state) {
-                        UpdateState.Idle -> OutlinedButton(updates.check) { Text("Check for updates") }
+                        UpdateState.Idle -> LineButton(updates.check) { Text("Check for updates") }
                         UpdateState.Checking -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); Text("Checking…")
+                            Text("Checking…"); SweepLine(Modifier.width(100.dp), MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
                         }
-                        UpdateState.UpToDate -> { Text("You're up to date.", color = MaterialTheme.colorScheme.primary); OutlinedButton(updates.check) { Text("Check again") } }
+                        UpdateState.UpToDate -> { Text("You're up to date.", color = MaterialTheme.colorScheme.primary); LineButton(updates.check) { Text("Check again") } }
                         is UpdateState.Available -> {
                             Text("Version ${u.release.versionName} is available.", fontWeight = FontWeight.SemiBold)
                             if (u.release.notes.isNotBlank()) Text(u.release.notes.take(400), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Button({ updates.download(u.release) }) { Text("Download update") }
+                            SolidButton({ updates.download(u.release) }) { Text("Download update") }
                             Text("Opens the download in your browser. When it finishes, open the file and tap Install.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        is UpdateState.Error -> { Text(u.message, color = MaterialTheme.colorScheme.error); OutlinedButton(updates.check) { Text("Try again") } }
+                        is UpdateState.Error -> { Text(u.message, color = MaterialTheme.colorScheme.error); LineButton(updates.check) { Text("Try again") } }
                     }
-                    Heading("Backup")
-                    Text("Export your followed topics, sections, writers, keywords, added sources, blocked writers and keywords, theme and accent to a file, or restore them from one.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    SectionCard("Backup") {
+                    Text("Export your followed topics, sections, writers, keywords, added sources, blocked writers and keywords, theme, corners and accent to a file, or restore them from one.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button({ export.launch("firsthand-settings.json") }) { Text("Export") }
-                        OutlinedButton({ import.launch(arrayOf("application/json", "text/*", "*/*")) }) { Text("Import") }
+                        SolidButton({ export.launch("firsthand-settings.json") }) { Text("Export") }
+                        LineButton({ import.launch(arrayOf("application/json", "text/*", "*/*")) }) { Text("Import") }
                     }
                     status?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-                    Heading("About")
-                    Text("Firsthand is an unofficial, private reader. It isn't affiliated with or endorsed by the BBC or any publisher you add. Open source under GPL-3.0-or-later; no tracking, ads or analytics.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
                     }
-                }
-            }
-            EdgeScrim(hz, atTop = true, Modifier.align(Alignment.TopCenter).height(headerBottom + ScrimFade))
-            Column(
-                Modifier.fillMaxWidth().onSizeChanged { headerPx = it.height }.statusBarsPadding().padding(horizontal = 12.dp).padding(top = 4.dp, bottom = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PageHeaderRow("Settings", leading = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
-                SlidingPill(hz, tabs.size, tab, Modifier.fillMaxWidth(), height = 46.dp) { i, sel ->
-                    Box(Modifier.weight(1f).fillMaxHeight().tap { tab = i }, contentAlignment = Alignment.Center) {
-                        Text(
-                            tabs[i], fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                            color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    SectionCard("About") {
+                    Text("Firsthand is an unofficial, private reader. It isn't affiliated with or endorsed by the BBC or any publisher you add. Open source under GPL-3.0-or-later; no tracking, ads or analytics.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                        }
                     }
                 }
             }
@@ -282,21 +282,18 @@ fun SettingsScreen(
     }
 }
 
-@Composable private fun Heading(t: String) =
-    Text(t.uppercase(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
-
+/** An accent to pick: the colour itself, with a ring round the chosen one. [color] null is the wallpaper's. */
 @Composable
 private fun Swatch(label: String, color: Color?, selected: Boolean, onClick: () -> Unit) {
-    val fill = color ?: MaterialTheme.colorScheme.tertiary
+    val fill = color ?: dynamicDarkColorScheme(LocalContext.current).primary
+    val c = MaterialTheme.colorScheme
     Box(
-        Modifier.size(44.dp).clip(CircleShape).background(fill).clickable(onClickLabel = label, onClick = onClick)
-            .then(if (selected) Modifier.padding(0.dp) else Modifier),
+        Modifier.size(48.dp).clip(CircleShape).border(2.dp, if (selected) c.onSurface else Color.Transparent, CircleShape)
+            .selectable(selected, onClick = onClick).semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        if (color == null) Text("✦", color = MaterialTheme.colorScheme.onTertiary)
-        if (selected) Box(Modifier.size(44.dp).clip(CircleShape).background(Color.Transparent).then(Modifier), contentAlignment = Alignment.Center) {
-            Surface(Modifier.size(44.dp), shape = CircleShape, color = Color.Transparent, border = BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface)) {}
-            Text("✓", color = Color.White, fontWeight = FontWeight.Bold)
+        Box(Modifier.size(36.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
+            if (color == null) Icon(Icons.Filled.Wallpaper, null, Modifier.size(18.dp), tint = Color.Black)
         }
     }
 }
@@ -330,7 +327,7 @@ private fun SourceRow(name: String, sub: String, onRemove: () -> Unit) {
             Text(name, style = MaterialTheme.typography.bodyLarge)
             Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        OutlinedButton(onRemove) { Text("Remove") }
+        LineButton(onRemove) { Text("Remove") }
     }
 }
 
@@ -394,11 +391,11 @@ private fun ReaderTextSettings(r: ReaderUi) {
     Text("Line spacing ${"%.1f".format(spacing / 100f)}\u00D7", color = MaterialTheme.colorScheme.onSurfaceVariant)
     Slider(spacing, { spacing = it }, valueRange = 100f..180f, steps = 7, onValueChangeFinished = { r.set(scale.toInt(), spacing.toInt(), r.serif) })
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(!r.serif, { r.set(scale.toInt(), spacing.toInt(), false) }, { Text("Sans") })
-        FilterChip(r.serif, { r.set(scale.toInt(), spacing.toInt(), true) }, { Text("Serif") })
+        ChoiceChip(!r.serif, { r.set(scale.toInt(), spacing.toInt(), false) }, "Sans")
+        ChoiceChip(r.serif, { r.set(scale.toInt(), spacing.toInt(), true) }, "Serif")
     }
     val preview = ReaderStyle(scale / 100f, spacing / 100f, r.serif)
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface, border = hairline(), modifier = Modifier.fillMaxWidth()) {
         Text(
             "This is how articles will read. The quick brown fox jumps over the lazy dog, and the story carries on to a second line.",
             Modifier.padding(16.dp), style = preview.apply(MaterialTheme.typography.bodyLarge),
@@ -420,11 +417,9 @@ private fun ToggleRow(title: String, sub: String, checked: Boolean, onChange: (B
 /** A titled card, so a tab with many options reads as a few clear groups. */
 @Composable
 private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-            content()
-        }
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Eyebrow(title)
+        Column(Modifier.fillMaxWidth().panel().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
 }
 
@@ -432,9 +427,9 @@ private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Un
 private fun HourRow(label: String, hour: Int, onChange: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        OutlinedButton({ onChange((hour + 23) % 24) }) { Text("\u2212") }
+        LineButton({ onChange((hour + 23) % 24) }) { Text("\u2212") }
         Text("%02d:00".format(hour), Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.titleMedium)
-        OutlinedButton({ onChange((hour + 1) % 24) }) { Text("+") }
+        LineButton({ onChange((hour + 1) % 24) }) { Text("+") }
     }
 }
 
@@ -470,9 +465,9 @@ private fun AlertsTab(alerts: AlertState, onStatus: (String) -> Unit) {
         }
         Text("Check every", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(15 to "15 min", 30 to "30 min", 60 to "1 h", 180 to "3 h").forEach { (m, l) -> FilterChip(alerts.interval == m, { alerts.setInterval(m) }, { Text(l) }) }
+            listOf(15 to "15 min", 30 to "30 min", 60 to "1 h", 180 to "3 h").forEach { (m, l) -> ChoiceChip(alerts.interval == m, { alerts.setInterval(m) }, l) }
         }
-        OutlinedButton({ withNotifications { alerts.sendTest() } }) { Text("Send a test alert") }
+        LineButton({ withNotifications { alerts.sendTest() } }) { Text("Send a test alert") }
         Text("Firsthand has no server, so it checks for news itself on the schedule above. Android may still hold a check back a few minutes while the phone is asleep; setting this app's battery use to Unrestricted makes it the most prompt.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton({ runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", ctx.packageName, null))) } }) { Text("Open app settings (battery)") }
     }
@@ -482,8 +477,8 @@ private fun AlertsTab(alerts: AlertState, onStatus: (String) -> Unit) {
         if (alerts.breaking) {
             Text("Alert on", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(alerts.mode == "breaking", { alerts.setMode("breaking") }, { Text("Breaking only") })
-                FilterChip(alerts.mode == "top", { alerts.setMode("top") }, { Text("Top story changes") })
+                ChoiceChip(alerts.mode == "breaking", { alerts.setMode("breaking") }, "Breaking only")
+                ChoiceChip(alerts.mode == "top", { alerts.setMode("top") }, "Top story changes")
             }
             ToggleRow("Only from topics I follow", "Skip breaking stories outside My News.", alerts.onlyFollows, alerts.setOnlyFollows)
         }
@@ -498,7 +493,7 @@ private fun AlertsTab(alerts: AlertState, onStatus: (String) -> Unit) {
     SectionCard("Topics") {
         Text("Alert me about any new story in these topics, from every source above. Each source's matching section counts (BBC Tech, Sky Technology, and so on).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Categories.sharedCategories.forEach { c -> FilterChip(c in alerts.categories, { alerts.toggleCategory(c) }, { Text(c) }, Modifier.padding(bottom = 4.dp)) }
+            Categories.sharedCategories.forEach { c -> ChoiceChip(c in alerts.categories, { alerts.toggleCategory(c) }, c, Modifier.padding(bottom = 8.dp)) }
         }
     }
 
@@ -509,9 +504,9 @@ private fun AlertsTab(alerts: AlertState, onStatus: (String) -> Unit) {
         var wordMsg by remember { mutableStateOf<String?>(null) }
         OutlinedTextField(word, { word = it.take(60); wordMsg = null }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Keyword or phrase, e.g. Bank of England") })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            BlockScope.entries.forEach { sc -> FilterChip(wordScope == sc, { wordScope = sc }, { Text(sc.label) }) }
+            BlockScope.entries.forEach { sc -> ChoiceChip(wordScope == sc, { wordScope = sc }, sc.label) }
             Spacer(Modifier.weight(1f))
-            Button({ val m = alerts.addKeyword(word, wordScope); if (m == null) word = "" else wordMsg = m }, enabled = word.isNotBlank()) { Text("Add") }
+            SolidButton({ val m = alerts.addKeyword(word, wordScope); if (m == null) word = "" else wordMsg = m }, enabled = word.isNotBlank()) { Text("Add") }
         }
         wordMsg?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Blocking.parseAll(alerts.keywords).forEach { rule ->
@@ -520,7 +515,7 @@ private fun AlertsTab(alerts: AlertState, onStatus: (String) -> Unit) {
                     Text(rule.term, style = MaterialTheme.typography.bodyLarge)
                     Text(if (rule.scope == BlockScope.Subject) "Subject: headline or tags" else "Story: headline, summary or tags", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                OutlinedButton({ alerts.removeKeyword(rule.line) }) { Text("Remove") }
+                LineButton({ alerts.removeKeyword(rule.line) }) { Text("Remove") }
             }
         }
     }
@@ -531,7 +526,7 @@ private fun AlertsTab(alerts: AlertState, onStatus: (String) -> Unit) {
         }
         if (alerts.digestOn) {
             HourRow("At", alerts.digestHour) { alerts.setDigest(true, it) }
-            OutlinedButton({ withNotifications { alerts.testDigest() } }) { Text("Send a test digest") }
+            LineButton({ withNotifications { alerts.testDigest() } }) { Text("Send a test digest") }
         }
     }
 

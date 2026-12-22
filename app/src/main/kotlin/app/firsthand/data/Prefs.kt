@@ -33,7 +33,12 @@ class Prefs(private val ctx: Context) {
 
     private val accentKey = stringPreferencesKey("accent")
     private val themeKey = stringPreferencesKey("theme")
-    val accent: Flow<String> = ctx.store.data.map { it[accentKey] ?: "dynamic" }
+    private val cornersKey = stringPreferencesKey("corners")
+    /** A hex colour, or "dynamic" for the wallpaper's; slate blue until one is chosen. */
+    val accent: Flow<String> = ctx.store.data.map { it[accentKey] ?: app.firsthand.ui.DEFAULT_ACCENT }
+    /** Card corners: "square" or "soft". */
+    val corners: Flow<String> = ctx.store.data.map { if (it[cornersKey] == "soft") "soft" else "square" }
+    suspend fun setCorners(v: String) { ctx.store.edit { it[cornersKey] = v } }
     val theme: Flow<String> = ctx.store.data.map { it[themeKey] ?: "system" }
     suspend fun setAccent(v: String) { ctx.store.edit { it[accentKey] = v } }
     suspend fun setTheme(v: String) { ctx.store.edit { it[themeKey] = v } }

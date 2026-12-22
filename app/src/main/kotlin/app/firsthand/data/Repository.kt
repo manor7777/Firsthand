@@ -35,14 +35,19 @@ class Repository(ctx: Context) {
     /** Pages kept for favourites, in app storage (unlike the cache, Android never clears it), so saved stories open offline. */
     private val savedDir = File(ctx.filesDir, "saved")
 
+    /** When a page or feed last came through, and last didn't (so a refresh can say it failed even though saved copies are showing). */
+    @Volatile var lastOkAt = 0L; private set
+    @Volatile var lastFailAt = 0L; private set
+
     /** [ttlMs] > 0 serves a copy fetched that recently from disk without asking again (used for searches). */
     private suspend fun get(url: String, agent: String = ua, referer: String? = null, ttlMs: Long = 0): String = withContext(Dispatchers.IO) {
         val f = File(dir, cacheName(url))
         if (ttlMs > 0 && f.exists() && System.currentTimeMillis() - f.lastModified() < ttlMs) return@withContext f.readText()
         try {
-            fetch(url, agent, referer).also { writeAtomically(f, it) }
+            fetch(url, agent, referer).also { writeAtomically(f, it); lastOkAt = System.currentTimeMillis() }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
+            lastFailAt = System.currentTimeMillis()
             val kept = File(savedDir, cacheName(url))
             when {
                 f.exists() -> f.readText()
