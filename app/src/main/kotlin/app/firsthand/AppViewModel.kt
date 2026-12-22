@@ -3,6 +3,7 @@ package app.firsthand
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.firsthand.ui.DEFAULT_ACCENT
 import app.firsthand.data.*
 import app.firsthand.notify.Alerts
 import app.firsthand.notify.Digest
@@ -52,7 +53,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** What is shown and loaded: the follows, minus BBC's while BBC is off and Everywhere keywords while Everywhere is off. */
     val categories: StateFlow<List<String>> = combine(follows, bbcEnabled, everywhereOn) { f, on, ew -> f.filter { (on || !Categories.isBbc(it)) && (ew || !Categories.isEverywhere(it)) } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, listOf("World", "Tech", "Sport", "Science"))
-    val accent = prefs.accent.stateIn(viewModelScope, SharingStarted.Eagerly, app.firsthand.ui.DEFAULT_ACCENT)
+    val accent = prefs.accent.stateIn(viewModelScope, SharingStarted.Eagerly, DEFAULT_ACCENT)
     val corners = prefs.corners.stateIn(viewModelScope, SharingStarted.Eagerly, "square")
     fun setCorners(v: String) { viewModelScope.launch { prefs.setCorners(v) } }
     val themeMode = prefs.theme.stateIn(viewModelScope, SharingStarted.Eagerly, "system")
