@@ -36,8 +36,12 @@ demo() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" >/d
 demo enter; demo clock -e hhmm 1200; demo battery -e plugged false -e level 100; demo network -e wifi show -e level 4; demo notifications -e visible false
 
 # --- the tour -------------------------------------------------------------------------------------------------------
-adb shell am start -n "$PKG/.MainActivity" >/dev/null; log "launched; waiting for feeds"; sleep 20
+adb shell am start -n "$PKG/.MainActivity" >/dev/null; log "launched; waiting for feeds"
+alive() { timeout 20 adb shell true >/dev/null 2>&1 || { log "the emulator has gone"; exit 1; }; }
+for i in 1 2 3 4; do sleep 5; log "TEMP $(free -m | sed -n 2p | tr -s ' ') $(adb shell top -b -n1 -m3 -q 2>&1 | grep -a "app.first\|system_s\|surfacef" | tr -s ' ' | tr '\n' '|')"; adb logcat -d -t 400 '*:W' | grep -ai "firsthand\|FATAL\|AndroidRuntime" | tail -8; done
+alive
 shot 01-home 3
+alive
 
 # Hold the page pulled down, let go, and catch it refreshing.
 adb shell "input motionevent DOWN $((W/2)) $((H*50/100)); for y in 53 56 59 62 65 68; do input motionevent MOVE $((W/2)) \$(($H*\$y/100)); done"
