@@ -55,6 +55,7 @@ private fun scheme(p: Palette): ColorScheme {
 /** Material's type sizes in Inter: big titles are light, labels medium. */
 private fun type(): Typography {
     val t = Typography()
+    if (DiagOff == "fonts") return t
     fun TextStyle.inter(w: FontWeight? = null) = copy(fontFamily = Inter, fontWeight = w ?: fontWeight)
     return Typography(
         t.displayLarge.inter(FontWeight.Light), t.displayMedium.inter(FontWeight.Light), t.displaySmall.inter(FontWeight.Light),

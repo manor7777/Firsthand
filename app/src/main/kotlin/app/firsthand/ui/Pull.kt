@@ -154,6 +154,7 @@ private fun PullPanel(off: Float, mine: Boolean, result: String?) {
 /** A short accent line running back and forth along a track: something is loading. */
 @Composable
 fun SweepLine(modifier: Modifier, track: Color) {
+    if (DiagOff == "sweep") return
     val accent = MaterialTheme.colorScheme.primary
     val at by rememberInfiniteTransition(label = "sweep").animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "sweepAt")
     Box(modifier.height(2.dp).background(track).drawBehind {

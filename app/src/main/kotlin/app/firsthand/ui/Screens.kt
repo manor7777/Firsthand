@@ -105,7 +105,7 @@ fun StoryCard(s: Story, big: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun Photo(url: String, modifier: Modifier, dim: Boolean = false) =
-    AsyncImage(url, null, modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest).alpha(if (dim) 0.5f else 1f), contentScale = ContentScale.Crop)
+    if (DiagOff == "photos") Unit else AsyncImage(url, null, modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest).alpha(if (dim) 0.5f else 1f), contentScale = ContentScale.Crop)
 
 /** True while more than one source is in use (BBC News counts): only then do cards say which source a story is from. */
 val LocalShowSource = compositionLocalOf { false }
@@ -155,6 +155,7 @@ private fun SectionLabel(t: String) = Eyebrow(t, Modifier.padding(top = 16.dp, b
  */
 @Composable
 private fun LeadCarousel(stories: List<Story>, label: (Story) -> String, onHide: ((Story) -> Unit)?, onOpen: (Int) -> Unit) {
+    if (DiagOff == "lead") return
     val pager = rememberPagerState { stories.size }
     val scope = rememberCoroutineScope()
     val palette = LocalPalette.current
@@ -208,6 +209,7 @@ private fun LeadCarousel(stories: List<Story>, label: (Story) -> String, onHide:
 /** Most read as a sideways row of small numbered cards. */
 @Composable
 private fun MostReadRow(stories: List<Story>, onOpen: (Int) -> Unit) {
+    if (DiagOff == "most") return
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = Gutter)) {
         itemsIndexed(stories, key = { _, s -> s.url }) { i, s ->
             val read = s.url in LocalReadUrls.current

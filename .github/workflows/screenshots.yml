@@ -17,8 +17,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: new, app: "", gpu: swiftshader_indirect, api: 34 }
-          - { name: new-31, app: "", gpu: swiftshader_indirect, api: 33 }
+          - { name: none, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: fonts, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: sweep, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: tabs, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: lead, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: photos, app: "", gpu: swiftshader_indirect, api: 34 }
+          - { name: most, app: "", gpu: swiftshader_indirect, api: 34 }
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
@@ -39,7 +44,7 @@ jobs:
       - name: Tour
         timeout-minutes: 13
         uses: reactivecircus/android-emulator-runner@v2
-        env: { THEME: dark }
+        env: { THEME: dark, OFF: "${{ matrix.name }}" }
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
@@ -51,7 +56,7 @@ jobs:
       - name: Print
         if: always()
         run: |
-          sudo dmesg | tail -15
+          sudo dmesg | tail -15; ls -la /tmp/android-*/ ~/.android/avd 2>/dev/null | head -20 || true
           python3 - <<'PY'
           import glob,io,base64,os,time
           from PIL import Image
