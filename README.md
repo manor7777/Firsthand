@@ -7,8 +7,8 @@ A private, sideloaded Android news reader that pulls from the sources you choose
 ## Screenshots
 <!-- screenshots:start -->
 <table>
-<tr><td align="center"><img src="docs/screenshots/01-home.png" width="190" alt="Home"><br><sub>Home</sub></td><td align="center"><img src="docs/screenshots/02-article.png" width="190" alt="Reader"><br><sub>Reader</sub></td><td align="center"><img src="docs/screenshots/03-my-news.png" width="190" alt="My News"><br><sub>My News</sub></td><td align="center"><img src="docs/screenshots/05-sources.png" width="190" alt="Your sources"><br><sub>Your sources</sub></td></tr>
-<tr><td align="center"><img src="docs/screenshots/06-add-source.png" width="190" alt="Add a source"><br><sub>Add a source</sub></td><td align="center"><img src="docs/screenshots/08-my-news-source.png" width="190" alt="Another source's stories"><br><sub>Another source's stories</sub></td><td align="center"><img src="docs/screenshots/09-article-source.png" width="190" alt="Writers and share"><br><sub>Writers and share</sub></td></tr>
+<tr><td align="center"><img src="docs/screenshots/01-home.png" width="190" alt="Home"><br><sub>Home</sub></td><td align="center"><img src="docs/screenshots/02-article.png" width="190" alt="Reader"><br><sub>Reader</sub></td><td align="center"><img src="docs/screenshots/04-picture.png" width="190" alt="Pictures"><br><sub>Pictures</sub></td><td align="center"><img src="docs/screenshots/03-my-news.png" width="190" alt="My News"><br><sub>My News</sub></td></tr>
+<tr><td align="center"><img src="docs/screenshots/05-sources.png" width="190" alt="Your sources"><br><sub>Your sources</sub></td><td align="center"><img src="docs/screenshots/06-add-source.png" width="190" alt="Add a source"><br><sub>Add a source</sub></td><td align="center"><img src="docs/screenshots/08-my-news-source.png" width="190" alt="Another source's stories"><br><sub>Another source's stories</sub></td><td align="center"><img src="docs/screenshots/09-article-source.png" width="190" alt="Writers and share"><br><sub>Writers and share</sub></td></tr>
 </table>
 <!-- screenshots:end -->
 
